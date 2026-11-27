@@ -1,0 +1,50 @@
+SISTEMA DE YURI (AUN NO DEFINIMOS NOMBRE DEL SISITEMA, CRE UN NOMBRE GENERICO)
+---deminir modulos 
+
+
+¿Que tipo de negocio es?
+--Es una fabrica pequeña que vende carnes de hamburguesas, el cliente quiere un inventario, 	
+  llevar control de los costos de produccion de los tipos de carne, control de compra de insumos,
+  Control de gastos, tiene clientes estrella y le gustaría saber cuánto compra cada cliente. Ejemplo:
+  ("Restaurante El Mesón, compras semanales: 80 paquetes de carne de hamburguesa"). Queremos que el sistema haga la contabilidad del negocio, con posibilidad de ver reportes mensuales, semanales o diarios para saber cuánto está ganando realmente la empresa.
+  Módulo de tienda, alimentado por el inventario de productos, que será para clientes que, por medio de un enlace, verán la tienda de sus productos y desde allí podrán elegir productos y realizar pedidos.
+  demás de eso, queremos un módulo que nos ayude con el tema de créditos, donde se pueda establecer el crédito, el interés y la cuota, para que el sistema nos ayude a solventar los créditos rápidamente.
+
+¿PROBLEMA PRINCIPAL?
+--La empresa NO sabe cuánto dinero está ganando, no tiene control financiero de su empresa, no conoce el costo de producción de sus productos y está en deuda. La empresa lleva todo en papel, todo a mano. Queremos automatizar todo.
+
+-MÓDULO INVENTARIO:
+---Inventario de productos de venta (se podrán configurar el stock y la información que saldrá en la tienda virtual, como precio y ofertas).
+---Inventario de insumos y productos para la producción (agregar el costo de cada producto y de cada vez que se agrega un producto nuevo).
+
+- MÓDULO DE CAJA:
+---Ingresan ingresos.
+---Ingresan egresos.
+---Historial de ventas desde la app.
+
+- MÓDULO DE PEDIDOS:
+---Todos los pedidos que se registren, por ejemplo, desde la tienda, aparecerán en el historial de pedidos.
+
+-MÓDULO DE ESTADÍSTICAS:
+--- Ver cómo se comporta el sistema y los movimientos durante ese mes, para predecir cómo se comportará el próximo mes.
+  - Saber cuánto se venderá.
+  - Saber cuántos insumos se requieren para la producción de productos.
+  - Saber cuáles productos tienen más movimiento en el mes.
+  - Saber qué clientes compran más durante el mes.
+  - Que el módulo empiece a recopilar información desde el primer momento en que comienza a recibir datos (como ventas, clientes e inventario), generando estadísticas generales.
+
+-MÓDULO DE FINANZAS:
+--- Ver cómo va financieramente la empresa. Tratar de cubrir todos los esquemas financieros y todos los puntos posibles a nivel financiero, según lo que ya sabes del negocio.
+
+-MÓDULO TIENDA ONLINE:
+--- Tienda virtual donde aparecen todos los productos disponibles para la venta.
+
+  - Debe alimentarse del inventario con los productos de venta.
+  - Debe tener un diseño de tienda llamativo.
+  - Debe contar con carrito de compras.
+  - Al momento de confirmar los productos en el carrito, debe hacer la sumatoria de los productos y el botón de comprar debe llevar hacia WhatsApp.
+  - Cuando lleguen a WhatsApp, debe aparecer un mensaje preescrito con todos los productos y sus respectivos valores.
+  - Debe preguntar si el pedido es a domicilio o se recoge en el punto.
+
+-MÓDULO DE FUTURAS ACTUALIZACIONES:
+--- Si consideras que podemos mejorar el sistema, agregar funcionalidades o incorporar futuros módulos al software que mejoren la experiencia de uso, te agradecería que los anuncies dentro del módulo de actualizaciones, solo como anuncios, puesto que esas mejoras no estarán disponibles en la demo.
