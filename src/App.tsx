@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ModuleId } from './types';
-import { StoreProvider } from './context/StoreContext';
+import { StoreProvider, useStore } from './context/StoreContext';
 import { AppLayout } from './components/layout/AppLayout';
 import { DashboardPage } from './pages/DashboardPage';
 import { InventoryPage } from './pages/InventoryPage';
@@ -11,6 +11,7 @@ import { FinancePage } from './pages/FinancePage';
 import { StatsPage } from './pages/StatsPage';
 import { StorefrontPage } from './pages/StorefrontPage';
 import { UpdatesPage } from './pages/UpdatesPage';
+import { LoginPage } from './pages/LoginPage';
 
 /** Acción que se abre directamente al llegar a un módulo (ej. el formulario de venta). */
 export type QuickAction = 'sale' | 'income' | 'expense' | 'new-order' | 'buy-ingredient';
@@ -23,6 +24,7 @@ function getInitialModule(): ModuleId {
 }
 
 const AppShell: React.FC = () => {
+  const { user, authReady } = useStore();
   const [activeModule, setActiveModule] = useState<ModuleId>(getInitialModule);
   const [action, setAction] = useState<QuickAction | null>(null);
 
@@ -47,8 +49,25 @@ const AppShell: React.FC = () => {
 
   const clearAction = () => setAction(null);
 
+  if (!authReady) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-cream text-stone-600">
+        <div className="text-center space-y-2">
+          <div className="mx-auto h-9 w-9 animate-spin rounded-full border-4 border-brand-200 border-t-brand-700" />
+          <p className="text-sm font-bold">Conectando con la base de datos...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Public Online Storefront: accessible to any customer without login
   if (activeModule === 'store') {
     return <StorefrontPage onBackToAdmin={() => handleNavigate('dashboard')} />;
+  }
+
+  // Admin panel requires authenticated session
+  if (!user) {
+    return <LoginPage onOpenStore={() => handleNavigate('store')} />;
   }
 
   return (

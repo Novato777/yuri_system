@@ -2,3 +2,7 @@ node_modules
 dist
 .DS_Store
 *.local
+.env
+server/data/*.db
+server/data/*.db-shm
+server/data/*.db-wal

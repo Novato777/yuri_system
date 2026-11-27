@@ -7,6 +7,7 @@ import {
   Home,
   Landmark,
   Link2,
+  LogOut,
   Menu,
   RotateCcw,
   Sparkles,
@@ -35,7 +36,7 @@ interface NavItem {
 }
 
 export const AppLayout: React.FC<AppLayoutProps> = ({ activeModule, onNavigate, children }) => {
-  const { config, orders, products, ingredients, resetDemoData } = useStore();
+  const { config, orders, products, ingredients, resetDemoData, logout, user } = useStore();
   const [menuOpen, setMenuOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
@@ -127,7 +128,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ activeModule, onNavigate, 
           type="button"
           onClick={() => {
             if (window.confirm('¿Volver a los datos de ejemplo? Se borrará lo que hayas anotado.')) {
-              resetDemoData();
+              void resetDemoData();
               setMenuOpen(false);
             }
           }}
@@ -136,6 +137,19 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ activeModule, onNavigate, 
           <RotateCcw className="h-3.5 w-3.5" />
           Restaurar datos de ejemplo
         </button>
+        {user && (
+          <button
+            type="button"
+            onClick={() => {
+              logout();
+              setMenuOpen(false);
+            }}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold text-red-600 hover:bg-red-50"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Cerrar sesión ({user.username})
+          </button>
+        )}
       </div>
     </>
   );

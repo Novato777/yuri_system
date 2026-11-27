@@ -1,30 +1,25 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   BusinessConfig,
-  CashCategory,
   CashTransaction,
   Credit,
   Customer,
   DeliveryType,
   Ingredient,
   Order,
-  OrderItem,
   OrderStatus,
   PaymentMethod,
   Product,
 } from '../types';
-import {
-  INITIAL_CONFIG,
-  INITIAL_CREDITS,
-  INITIAL_CUSTOMERS,
-  INITIAL_INGREDIENTS,
-  INITIAL_ORDERS,
-  INITIAL_PRODUCTS,
-  INITIAL_TRANSACTIONS,
-} from '../data/seedData';
-import { calculateProductCost, getCurrentTime, getEffectivePrice, getTodayISO } from '../utils/calculations';
+import { INITIAL_CONFIG } from '../data/seedData';
+import { apiRequest, getAuthToken, setAuthToken } from '../services/api';
 
-const STORAGE_KEY = 'primecore_yuri_state_v1';
+export interface AuthUser {
+  userId: string;
+  username: string;
+  fullName: string;
+  role: string;
+}
 
 interface AppState {
   config: BusinessConfig;
@@ -38,14 +33,23 @@ interface AppState {
 }
 
 interface StoreContextValue extends AppState {
+  // Auth & Connection status
+  user: AuthUser | null;
+  authReady: boolean;
+  syncError: string | null;
+  login: (username: string, password: string) => Promise<void>;
+  logout: () => void;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  refreshState: () => Promise<void>;
+
   // Inventory - Products
-  addProduct: (product: Omit<Product, 'id'>) => void;
-  updateProduct: (id: string, updates: Partial<Product>) => void;
-  deleteProduct: (id: string) => void;
-  adjustProductStock: (id: string, delta: number) => void;
+  addProduct: (product: Omit<Product, 'id'>) => Promise<void>;
+  updateProduct: (id: string, updates: Partial<Product>) => Promise<void>;
+  deleteProduct: (id: string) => Promise<void>;
+  adjustProductStock: (id: string, delta: number) => Promise<void>;
 
   // Inventory - Ingredients
-  addIngredient: (ingredient: Omit<Ingredient, 'id' | 'lastUpdated' | 'purchaseHistory'>) => void;
+  addIngredient: (ingredient: Omit<Ingredient, 'id' | 'lastUpdated' | 'purchaseHistory'>) => Promise<void>;
   registerIngredientPurchase: (params: {
     ingredientId: string;
     quantity: number;
@@ -54,18 +58,20 @@ interface StoreContextValue extends AppState {
     notes?: string;
     recordInCash: boolean;
     paymentMethod: PaymentMethod;
-  }) => void;
+  }) => Promise<void>;
 
   // Cash
-  addTransaction: (tx: Omit<CashTransaction, 'id' | 'date' | 'time'> & { date?: string; time?: string }) => void;
-  deleteTransaction: (id: string) => void;
+  addTransaction: (
+    tx: Omit<CashTransaction, 'id' | 'date' | 'time'> & { date?: string; time?: string }
+  ) => Promise<void>;
+  deleteTransaction: (id: string) => Promise<void>;
   registerQuickSale: (params: {
     productId: string;
     quantity: number;
     customerId?: string;
     customerName: string;
     paymentMethod: PaymentMethod;
-  }) => void;
+  }) => Promise<void>;
 
   // Orders
   createOrder: (params: {
@@ -80,521 +86,238 @@ interface StoreContextValue extends AppState {
     paymentMethod?: PaymentMethod;
     paid?: boolean;
     deliveryFee?: number;
-  }) => Order;
-  updateOrderStatus: (orderId: string, status: OrderStatus) => void;
-  markOrderPaid: (orderId: string, paymentMethod: PaymentMethod) => void;
+  }) => Promise<Order>;
+  updateOrderStatus: (orderId: string, status: OrderStatus) => Promise<void>;
+  markOrderPaid: (orderId: string, paymentMethod: PaymentMethod) => Promise<void>;
 
   // Customers
-  addCustomer: (customer: Omit<Customer, 'id' | 'createdAt'>) => void;
-  toggleCustomerStar: (customerId: string) => void;
+  addCustomer: (customer: Omit<Customer, 'id' | 'createdAt'>) => Promise<void>;
+  toggleCustomerStar: (customerId: string) => Promise<void>;
 
   // Credits
-  addCredit: (credit: Omit<Credit, 'id' | 'payments'>) => void;
+  addCredit: (credit: Omit<Credit, 'id' | 'payments'>) => Promise<void>;
   payCredit: (params: {
     creditId: string;
     amount: number;
     type: 'Cuota Regular' | 'Abono a Capital';
     recordInCash: boolean;
     paymentMethod: PaymentMethod;
-  }) => void;
+  }) => Promise<void>;
 
   // Config & Utilities
-  updateConfig: (updates: Partial<BusinessConfig>) => void;
-  toggleRoadmapVote: (featureId: string) => void;
-  resetDemoData: () => void;
+  updateConfig: (updates: Partial<BusinessConfig>) => Promise<void>;
+  toggleRoadmapVote: (featureId: string) => Promise<void>;
+  resetDemoData: () => Promise<void>;
 }
 
-const defaultState: AppState = {
+const emptyState: AppState = {
   config: INITIAL_CONFIG,
-  ingredients: INITIAL_INGREDIENTS,
-  products: INITIAL_PRODUCTS,
-  transactions: INITIAL_TRANSACTIONS,
-  orders: INITIAL_ORDERS,
-  customers: INITIAL_CUSTOMERS,
-  credits: INITIAL_CREDITS,
-  roadmapVotes: ['feat-whatsapp-bot', 'feat-lotes'],
+  ingredients: [],
+  products: [],
+  transactions: [],
+  orders: [],
+  customers: [],
+  credits: [],
+  roadmapVotes: [],
 };
 
 const StoreContext = createContext<StoreContextValue | null>(null);
 
-function loadState(): AppState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return defaultState;
-    const parsed = JSON.parse(raw) as Partial<AppState>;
-    return {
-      config: { ...INITIAL_CONFIG, ...(parsed.config || {}) },
-      ingredients: parsed.ingredients?.length ? parsed.ingredients : INITIAL_INGREDIENTS,
-      products: parsed.products?.length ? parsed.products : INITIAL_PRODUCTS,
-      transactions: parsed.transactions || INITIAL_TRANSACTIONS,
-      orders: parsed.orders || INITIAL_ORDERS,
-      customers: parsed.customers || INITIAL_CUSTOMERS,
-      credits: parsed.credits || INITIAL_CREDITS,
-      roadmapVotes: parsed.roadmapVotes || defaultState.roadmapVotes,
-    };
-  } catch {
-    return defaultState;
-  }
-}
-
 export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [state, setState] = useState<AppState>(() => loadState());
+  const [state, setState] = useState<AppState>(emptyState);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const loadPublicStore = useCallback(async () => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore storage quota issues
+      const data = await apiRequest<{ config: BusinessConfig; products: Product[] }>('/api/public/store');
+      setState((prev) => ({
+        ...prev,
+        config: data.config,
+        products: data.products,
+      }));
+      setSyncError(null);
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : 'Sin conexión con el servidor');
     }
-  }, [state]);
+  }, []);
 
-  const addProduct: StoreContextValue['addProduct'] = (product) => {
-    const id = `prod-${Date.now()}`;
-    setState((prev) => ({
-      ...prev,
-      products: [{ ...product, id }, ...prev.products],
-    }));
-  };
+  const loadAdminState = useCallback(async () => {
+    const full = await apiRequest<AppState>('/api/state');
+    setState(full);
+    setSyncError(null);
+  }, []);
 
-  const updateProduct: StoreContextValue['updateProduct'] = (id, updates) => {
-    setState((prev) => ({
-      ...prev,
-      products: prev.products.map((p) => (p.id === id ? { ...p, ...updates } : p)),
-    }));
-  };
+  const refreshState = useCallback(async () => {
+    if (getAuthToken()) {
+      try {
+        await loadAdminState();
+      } catch {
+        setUser(null);
+        await loadPublicStore();
+      }
+    } else {
+      await loadPublicStore();
+    }
+  }, [loadAdminState, loadPublicStore]);
 
-  const deleteProduct: StoreContextValue['deleteProduct'] = (id) => {
-    setState((prev) => ({
-      ...prev,
-      products: prev.products.filter((p) => p.id !== id),
-    }));
-  };
-
-  const adjustProductStock: StoreContextValue['adjustProductStock'] = (id, delta) => {
-    setState((prev) => ({
-      ...prev,
-      products: prev.products.map((p) =>
-        p.id === id ? { ...p, stock: Math.max(0, p.stock + delta) } : p
-      ),
-    }));
-  };
-
-  const addIngredient: StoreContextValue['addIngredient'] = (ing) => {
-    const today = getTodayISO();
-    const id = `ing-${Date.now()}`;
-    const newIng: Ingredient = {
-      ...ing,
-      id,
-      lastUpdated: today,
-      purchaseHistory:
-        ing.stock > 0
-          ? [
-              {
-                id: `pur-${Date.now()}`,
-                date: today,
-                quantity: ing.stock,
-                unitCost: ing.unitCost,
-                totalCost: Math.round(ing.stock * ing.unitCost),
-                supplier: ing.supplier,
-                notes: 'Inventario inicial registrado',
-              },
-            ]
-          : [],
+  // Initial session hydration
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const token = getAuthToken();
+      if (token) {
+        try {
+          const me = await apiRequest<{ user: AuthUser }>('/api/auth/me');
+          const full = await apiRequest<AppState>('/api/state');
+          if (!active) return;
+          setUser(me.user);
+          setState(full);
+          setSyncError(null);
+        } catch {
+          if (!active) return;
+          setAuthToken(null);
+          setUser(null);
+          await loadPublicStore();
+        }
+      } else {
+        await loadPublicStore();
+      }
+      if (active) setAuthReady(true);
+    })();
+    return () => {
+      active = false;
     };
-    setState((prev) => ({
-      ...prev,
-      ingredients: [newIng, ...prev.ingredients],
-    }));
+  }, [loadPublicStore]);
+
+  // Background refresh every 20s when logged in so new online orders from customers appear live
+  useEffect(() => {
+    if (!user) return;
+    const timer = window.setInterval(() => {
+      loadAdminState().catch(() => {});
+    }, 20000);
+    return () => window.clearInterval(timer);
+  }, [user, loadAdminState]);
+
+  const login: StoreContextValue['login'] = async (username, password) => {
+    const res = await apiRequest<{ token: string; user: AuthUser }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    });
+    setAuthToken(res.token);
+    setUser(res.user);
+    await loadAdminState();
   };
+
+  const logout: StoreContextValue['logout'] = () => {
+    setAuthToken(null);
+    setUser(null);
+    setState(emptyState);
+    void loadPublicStore();
+  };
+
+  const changePassword: StoreContextValue['changePassword'] = async (currentPassword, newPassword) => {
+    await apiRequest('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+  };
+
+  const runMutation = async (path: string, method: string, body?: unknown) => {
+    const next = await apiRequest<AppState>(path, {
+      method,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    setState(next);
+    setSyncError(null);
+  };
+
+  const addProduct: StoreContextValue['addProduct'] = (product) =>
+    runMutation('/api/products', 'POST', product);
+
+  const updateProduct: StoreContextValue['updateProduct'] = (id, updates) =>
+    runMutation(`/api/products/${encodeURIComponent(id)}`, 'PUT', updates);
+
+  const deleteProduct: StoreContextValue['deleteProduct'] = (id) =>
+    runMutation(`/api/products/${encodeURIComponent(id)}`, 'DELETE');
+
+  const adjustProductStock: StoreContextValue['adjustProductStock'] = (id, delta) =>
+    runMutation(`/api/products/${encodeURIComponent(id)}/stock`, 'PATCH', { delta });
+
+  const addIngredient: StoreContextValue['addIngredient'] = (ing) =>
+    runMutation('/api/ingredients', 'POST', ing);
 
   const registerIngredientPurchase: StoreContextValue['registerIngredientPurchase'] = ({
     ingredientId,
-    quantity,
-    unitCost,
-    supplier,
-    notes,
-    recordInCash,
-    paymentMethod,
-  }) => {
-    const today = getTodayISO();
-    const time = getCurrentTime();
-    const totalCost = Math.round(quantity * unitCost);
+    ...rest
+  }) => runMutation(`/api/ingredients/${encodeURIComponent(ingredientId)}/purchases`, 'POST', rest);
 
-    setState((prev) => {
-      const target = prev.ingredients.find((i) => i.id === ingredientId);
-      if (!target) return prev;
+  const addTransaction: StoreContextValue['addTransaction'] = (tx) =>
+    runMutation('/api/transactions', 'POST', tx);
 
-      const updatedIngredients = prev.ingredients.map((i) => {
-        if (i.id !== ingredientId) return i;
-        return {
-          ...i,
-          stock: Number((i.stock + quantity).toFixed(2)),
-          unitCost,
-          supplier: supplier || i.supplier,
-          lastUpdated: today,
-          purchaseHistory: [
-            {
-              id: `pur-${Date.now()}`,
-              date: today,
-              quantity,
-              unitCost,
-              totalCost,
-              supplier: supplier || i.supplier,
-              notes,
-            },
-            ...i.purchaseHistory,
-          ],
-        };
+  const deleteTransaction: StoreContextValue['deleteTransaction'] = (id) =>
+    runMutation(`/api/transactions/${encodeURIComponent(id)}`, 'DELETE');
+
+  const registerQuickSale: StoreContextValue['registerQuickSale'] = (params) =>
+    runMutation('/api/sales/quick', 'POST', params);
+
+  const createOrder: StoreContextValue['createOrder'] = async (params) => {
+    if (!user && params.source === 'Tienda Online') {
+      const res = await apiRequest<{ order: Order; products: Product[] }>('/api/public/orders', {
+        method: 'POST',
+        body: JSON.stringify(params),
       });
+      setState((prev) => ({ ...prev, products: res.products }));
+      return res.order;
+    }
 
-      const newTransactions = recordInCash
-        ? [
-            {
-              id: `tx-${Date.now()}`,
-              date: today,
-              time,
-              type: 'expense' as const,
-              category: 'Compra Insumos' as CashCategory,
-              description: `Compra ${quantity} ${target.unit} ${target.name} (${supplier || target.supplier})`,
-              amount: totalCost,
-              paymentMethod,
-            },
-            ...prev.transactions,
-          ]
-        : prev.transactions;
-
-      return {
-        ...prev,
-        ingredients: updatedIngredients,
-        transactions: newTransactions,
-      };
+    const res = await apiRequest<{ order: Order; state: AppState }>('/api/orders', {
+      method: 'POST',
+      body: JSON.stringify(params),
     });
+    setState(res.state);
+    return res.order;
   };
 
-  const addTransaction: StoreContextValue['addTransaction'] = (tx) => {
-    const newTx: CashTransaction = {
-      ...tx,
-      id: `tx-${Date.now()}`,
-      date: tx.date || getTodayISO(),
-      time: tx.time || getCurrentTime(),
-    };
-    setState((prev) => ({
-      ...prev,
-      transactions: [newTx, ...prev.transactions],
-    }));
-  };
+  const updateOrderStatus: StoreContextValue['updateOrderStatus'] = (orderId, status) =>
+    runMutation(`/api/orders/${encodeURIComponent(orderId)}/status`, 'PATCH', { status });
 
-  const deleteTransaction: StoreContextValue['deleteTransaction'] = (id) => {
-    setState((prev) => ({
-      ...prev,
-      transactions: prev.transactions.filter((t) => t.id !== id),
-    }));
-  };
+  const markOrderPaid: StoreContextValue['markOrderPaid'] = (orderId, paymentMethod) =>
+    runMutation(`/api/orders/${encodeURIComponent(orderId)}/pay`, 'POST', { paymentMethod });
 
-  const registerQuickSale: StoreContextValue['registerQuickSale'] = ({
-    productId,
-    quantity,
-    customerId,
-    customerName,
-    paymentMethod,
-  }) => {
-    const product = state.products.find((p) => p.id === productId);
-    if (!product || quantity <= 0) return;
+  const addCustomer: StoreContextValue['addCustomer'] = (customer) =>
+    runMutation('/api/customers', 'POST', customer);
 
-    const unitPrice = getEffectivePrice(product);
-    const { totalCost } = calculateProductCost(product, state.ingredients);
-    const total = unitPrice * quantity;
-    const today = getTodayISO();
-    const time = getCurrentTime();
-    const code = `PED-${1049 + state.orders.length}`;
-    const orderId = `ord-${Date.now()}`;
+  const toggleCustomerStar: StoreContextValue['toggleCustomerStar'] = (customerId) =>
+    runMutation(`/api/customers/${encodeURIComponent(customerId)}/star`, 'PATCH');
 
-    const newOrder: Order = {
-      id: orderId,
-      code,
-      date: today,
-      time,
-      customerId,
-      customerName: customerName || 'Cliente Mostrador',
-      customerPhone: '',
-      source: 'App / Directo',
-      deliveryType: 'recoger',
-      items: [
-        {
-          productId: product.id,
-          productName: product.name,
-          quantity,
-          unitPrice,
-          unitCost: totalCost,
-        },
-      ],
-      total,
-      status: 'Entregado',
-      paid: true,
-      paymentMethod,
-    };
+  const addCredit: StoreContextValue['addCredit'] = (credit) =>
+    runMutation('/api/credits', 'POST', credit);
 
-    const newTx: CashTransaction = {
-      id: `tx-${Date.now()}`,
-      date: today,
-      time,
-      type: 'income',
-      category: 'Venta Directa',
-      description: `Venta rápida ${code} — ${quantity}x ${product.name} (${customerName || 'Mostrador'})`,
-      amount: total,
-      paymentMethod,
-      relatedOrderId: orderId,
-      relatedCustomerId: customerId,
-    };
+  const payCredit: StoreContextValue['payCredit'] = ({ creditId, ...rest }) =>
+    runMutation(`/api/credits/${encodeURIComponent(creditId)}/pay`, 'POST', rest);
 
-    setState((prev) => ({
-      ...prev,
-      orders: [newOrder, ...prev.orders],
-      transactions: [newTx, ...prev.transactions],
-      products: prev.products.map((p) =>
-        p.id === productId ? { ...p, stock: Math.max(0, p.stock - quantity) } : p
-      ),
-    }));
-  };
+  const updateConfig: StoreContextValue['updateConfig'] = (updates) =>
+    runMutation('/api/config', 'PATCH', updates);
 
-  const createOrder: StoreContextValue['createOrder'] = (params) => {
-    const today = getTodayISO();
-    const time = getCurrentTime();
-    const code = `PED-${1049 + state.orders.length}`;
-    const orderId = `ord-${Date.now()}`;
+  const toggleRoadmapVote: StoreContextValue['toggleRoadmapVote'] = (featureId) =>
+    runMutation(`/api/roadmap/${encodeURIComponent(featureId)}/toggle`, 'POST');
 
-    const orderItems: OrderItem[] = params.items
-      .map((item) => {
-        const prod = state.products.find((p) => p.id === item.productId);
-        if (!prod) return null;
-        const unitPrice = getEffectivePrice(prod);
-        const { totalCost } = calculateProductCost(prod, state.ingredients);
-        return {
-          productId: prod.id,
-          productName: prod.name,
-          quantity: item.quantity,
-          unitPrice,
-          unitCost: totalCost,
-        };
-      })
-      .filter((x): x is OrderItem => Boolean(x));
-
-    const itemsTotal = orderItems.reduce((acc, i) => acc + i.unitPrice * i.quantity, 0);
-    const total = itemsTotal + (params.deliveryFee || 0);
-
-    const newOrder: Order = {
-      id: orderId,
-      code,
-      date: today,
-      time,
-      customerId: params.customerId,
-      customerName: params.customerName,
-      customerPhone: params.customerPhone,
-      source: params.source,
-      deliveryType: params.deliveryType,
-      address: params.address,
-      notes: params.notes,
-      items: orderItems,
-      total,
-      status: 'Pendiente',
-      paid: Boolean(params.paid),
-      paymentMethod: params.paymentMethod || 'Transferencia',
-    };
-
-    setState((prev) => {
-      const updatedProducts = prev.products.map((prod) => {
-        const ordered = orderItems.find((i) => i.productId === prod.id);
-        if (!ordered) return prod;
-        return { ...prod, stock: Math.max(0, prod.stock - ordered.quantity) };
-      });
-
-      const updatedTxs = params.paid
-        ? [
-            {
-              id: `tx-${Date.now()}`,
-              date: today,
-              time,
-              type: 'income' as const,
-              category: (params.source === 'Tienda Online' ? 'Pedido Tienda' : 'Venta Directa') as CashCategory,
-              description: `Pedido #${code} — ${params.customerName}`,
-              amount: total,
-              paymentMethod: params.paymentMethod || 'Transferencia',
-              relatedOrderId: orderId,
-              relatedCustomerId: params.customerId,
-            },
-            ...prev.transactions,
-          ]
-        : prev.transactions;
-
-      return {
-        ...prev,
-        orders: [newOrder, ...prev.orders],
-        products: updatedProducts,
-        transactions: updatedTxs,
-      };
-    });
-
-    return newOrder;
-  };
-
-  const updateOrderStatus: StoreContextValue['updateOrderStatus'] = (orderId, status) => {
-    setState((prev) => ({
-      ...prev,
-      orders: prev.orders.map((o) => (o.id === orderId ? { ...o, status } : o)),
-    }));
-  };
-
-  const markOrderPaid: StoreContextValue['markOrderPaid'] = (orderId, paymentMethod) => {
-    const today = getTodayISO();
-    const time = getCurrentTime();
-    setState((prev) => {
-      const target = prev.orders.find((o) => o.id === orderId);
-      if (!target || target.paid) return prev;
-
-      const newTx: CashTransaction = {
-        id: `tx-${Date.now()}`,
-        date: today,
-        time,
-        type: 'income',
-        category: target.source === 'Tienda Online' ? 'Pedido Tienda' : 'Venta Directa',
-        description: `Pago pedido #${target.code} — ${target.customerName}`,
-        amount: target.total,
-        paymentMethod,
-        relatedOrderId: target.id,
-        relatedCustomerId: target.customerId,
-      };
-
-      return {
-        ...prev,
-        orders: prev.orders.map((o) =>
-          o.id === orderId ? { ...o, paid: true, paymentMethod } : o
-        ),
-        transactions: [newTx, ...prev.transactions],
-      };
-    });
-  };
-
-  const addCustomer: StoreContextValue['addCustomer'] = (customer) => {
-    const newCustomer: Customer = {
-      ...customer,
-      id: `cli-${Date.now()}`,
-      createdAt: getTodayISO(),
-    };
-    setState((prev) => ({
-      ...prev,
-      customers: [newCustomer, ...prev.customers],
-    }));
-  };
-
-  const toggleCustomerStar: StoreContextValue['toggleCustomerStar'] = (customerId) => {
-    setState((prev) => ({
-      ...prev,
-      customers: prev.customers.map((c) =>
-        c.id === customerId ? { ...c, isStar: !c.isStar } : c
-      ),
-    }));
-  };
-
-  const addCredit: StoreContextValue['addCredit'] = (credit) => {
-    const newCredit: Credit = {
-      ...credit,
-      id: `cred-${Date.now()}`,
-      payments: [],
-    };
-    setState((prev) => ({
-      ...prev,
-      credits: [newCredit, ...prev.credits],
-    }));
-  };
-
-  const payCredit: StoreContextValue['payCredit'] = ({
-    creditId,
-    amount,
-    type,
-    recordInCash,
-    paymentMethod,
-  }) => {
-    const today = getTodayISO();
-    const time = getCurrentTime();
-
-    setState((prev) => {
-      const target = prev.credits.find((c) => c.id === creditId);
-      if (!target || amount <= 0) return prev;
-
-      // For regular installment, deduct monthly interest first; for extra capital payment, 100% goes to principal!
-      const interestPart =
-        type === 'Cuota Regular'
-          ? Math.round(target.remainingBalance * (target.monthlyInterestRate / 100))
-          : 0;
-      const principalReduction = Math.max(0, amount - interestPart);
-      const newBalance = Math.max(0, target.remainingBalance - principalReduction);
-
-      const updatedCredits = prev.credits.map((c) =>
-        c.id === creditId
-          ? {
-              ...c,
-              remainingBalance: newBalance,
-              payments: [
-                { id: `cp-${Date.now()}`, date: today, amount, type },
-                ...c.payments,
-              ],
-            }
-          : c
-      );
-
-      const updatedTransactions = recordInCash
-        ? [
-            {
-              id: `tx-${Date.now()}`,
-              date: today,
-              time,
-              type: 'expense' as const,
-              category: 'Pago Crédito' as CashCategory,
-              description: `${type} — ${target.name} (${target.lender})`,
-              amount,
-              paymentMethod,
-              relatedCreditId: creditId,
-            },
-            ...prev.transactions,
-          ]
-        : prev.transactions;
-
-      return {
-        ...prev,
-        credits: updatedCredits,
-        transactions: updatedTransactions,
-      };
-    });
-  };
-
-  const updateConfig: StoreContextValue['updateConfig'] = (updates) => {
-    setState((prev) => ({
-      ...prev,
-      config: { ...prev.config, ...updates },
-    }));
-  };
-
-  const toggleRoadmapVote: StoreContextValue['toggleRoadmapVote'] = (featureId) => {
-    setState((prev) => {
-      const exists = prev.roadmapVotes.includes(featureId);
-      return {
-        ...prev,
-        roadmapVotes: exists
-          ? prev.roadmapVotes.filter((id) => id !== featureId)
-          : [...prev.roadmapVotes, featureId],
-      };
-    });
-  };
-
-  const resetDemoData = () => {
-    localStorage.removeItem(STORAGE_KEY);
-    setState(defaultState);
-  };
+  const resetDemoData: StoreContextValue['resetDemoData'] = () =>
+    runMutation('/api/reset-demo', 'POST');
 
   return (
     <StoreContext.Provider
       value={{
         ...state,
+        user,
+        authReady,
+        syncError,
+        login,
+        logout,
+        changePassword,
+        refreshState,
         addProduct,
         updateProduct,
         deleteProduct,

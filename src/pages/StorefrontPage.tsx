@@ -128,60 +128,71 @@ export const StorefrontPage: React.FC<StorefrontPageProps> = ({ onBackToAdmin })
     setTimeout(() => setCopiedLink(false), 2200);
   };
 
-  const handleCheckoutWhatsApp = (e: React.FormEvent) => {
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [submittingOrder, setSubmittingOrder] = useState(false);
+
+  const handleCheckoutWhatsApp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (cartDetails.items.length === 0) return;
     if (!customerName.trim()) return;
     if (deliveryType === 'domicilio' && !address.trim()) return;
 
-    // 1. Register order in system automatically so Yuri sees it in Pedidos!
-    const created = createOrder({
-      customerName: customerName.trim(),
-      customerPhone: customerPhone.trim(),
-      source: 'Tienda Online',
-      deliveryType,
-      address: deliveryType === 'domicilio' ? address.trim() : undefined,
-      notes: notes.trim(),
-      items: cartDetails.items.map((i) => ({
-        productId: i.product.id,
-        quantity: i.quantity,
-      })),
-      deliveryFee: cartDetails.deliveryFee,
-      paid: false,
-    });
+    setCheckoutError(null);
+    setSubmittingOrder(true);
+    try {
+      // 1. Register order in real SQLite backend automatically so Yuri sees it in Pedidos!
+      const created = await createOrder({
+        customerName: customerName.trim(),
+        customerPhone: customerPhone.trim(),
+        source: 'Tienda Online',
+        deliveryType,
+        address: deliveryType === 'domicilio' ? address.trim() : undefined,
+        notes: notes.trim(),
+        items: cartDetails.items.map((i) => ({
+          productId: i.product.id,
+          quantity: i.quantity,
+        })),
+        deliveryFee: cartDetails.deliveryFee,
+        paid: false,
+      });
 
-    // 2. Build WhatsApp prewritten message URL
-    const { url, message } = buildWhatsAppOrderUrl({
-      whatsappNumber: config.whatsappNumber,
-      businessName: config.businessName,
-      orderCode: created.code,
-      customerName: customerName.trim(),
-      deliveryType,
-      address: address.trim(),
-      pickupAddress: config.pickupAddress,
-      notes: notes.trim(),
-      items: cartDetails.items.map((i) => ({
-        name: i.product.name,
-        presentation: i.product.presentation,
-        quantity: i.quantity,
-        unitPrice: i.unitPrice,
-      })),
-      subtotal: cartDetails.subtotal,
-      deliveryFee: cartDetails.deliveryFee,
-      total: cartDetails.total,
-    });
+      // 2. Build WhatsApp prewritten message URL
+      const { url, message } = buildWhatsAppOrderUrl({
+        whatsappNumber: config.whatsappNumber,
+        businessName: config.businessName,
+        orderCode: created.code,
+        customerName: customerName.trim(),
+        deliveryType,
+        address: address.trim(),
+        pickupAddress: config.pickupAddress,
+        notes: notes.trim(),
+        items: cartDetails.items.map((i) => ({
+          name: i.product.name,
+          presentation: i.product.presentation,
+          quantity: i.quantity,
+          unitPrice: i.unitPrice,
+        })),
+        subtotal: cartDetails.subtotal,
+        deliveryFee: cartDetails.deliveryFee,
+        total: cartDetails.total,
+      });
 
-    // 3. Clear cart, close drawer, open confirmation & launch WhatsApp
-    setCart([]);
-    setCartOpen(false);
-    setConfirmedOrder({
-      code: created.code,
-      whatsappUrl: url,
-      message,
-      total: cartDetails.total,
-    });
+      // 3. Clear cart, close drawer, open confirmation & launch WhatsApp
+      setCart([]);
+      setCartOpen(false);
+      setConfirmedOrder({
+        code: created.code,
+        whatsappUrl: url,
+        message,
+        total: created.total,
+      });
 
-    window.open(url, '_blank', 'noopener,noreferrer');
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      setCheckoutError(err instanceof Error ? err.message : 'No se pudo registrar el pedido.');
+    } finally {
+      setSubmittingOrder(false);
+    }
   };
 
   return (
@@ -637,12 +648,19 @@ export const StorefrontPage: React.FC<StorefrontPageProps> = ({ onBackToAdmin })
                     </div>
                   </div>
 
+                  {checkoutError && (
+                    <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700">
+                      {checkoutError}
+                    </div>
+                  )}
+
                   <button
                     type="submit"
-                    className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#16A34A] px-5 py-3.5 text-sm font-extrabold text-white shadow-lg shadow-emerald-600/25 hover:bg-[#15803D] active:scale-[0.99] transition-all"
+                    disabled={submittingOrder}
+                    className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#16A34A] px-5 py-3.5 text-sm font-extrabold text-white shadow-lg shadow-emerald-600/25 hover:bg-[#15803D] active:scale-[0.99] transition-all disabled:opacity-60"
                   >
                     <MessageCircle className="h-5 w-5" />
-                    Comprar y Enviar por WhatsApp
+                    {submittingOrder ? 'Registrando pedido...' : 'Comprar y Enviar por WhatsApp'}
                   </button>
                 </div>
               </form>
