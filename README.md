@@ -1,126 +1,118 @@
 # PrimeCore — Sistema Integral de Gestión Cárnica, Finanzas y Tienda Online
 
-**PrimeCore** es una aplicación web **Full-Stack (Frontend + Backend API REST + Base de Datos SQLite + Autenticación JWT)** diseñada para pequeñas y medianas fábricas de carnes de hamburguesa (configurada inicialmente para **Fábrica de Carnes Yuri**).
+**PrimeCore** es una aplicación web **Full-Stack** (Frontend React + Backend API REST + SQLite + autenticación JWT) para fábricas de carnes de hamburguesa (configurada para **Fábrica de Carnes Yuri**). Reemplaza el control en papel con control real del negocio: costos de producción por receta, caja, pedidos, clientes estrella, finanzas, créditos, pronóstico y una **Tienda Online pública** que registra pedidos y los envía por WhatsApp.
 
-Su objetivo principal es **eliminar el control manual en papel** y darle al negocio control real y sincronizado en todos los dispositivos sobre:
-- Cuánto cuesta realmente producir cada paquete de carne según sus insumos y recetas.
-- Cuánto dinero entra, en qué se gasta y cuál es la **ganancia neta real** (diaria, semanal y mensual).
-- Quiénes son los **clientes estrella** y cuántos paquetes compran cada semana.
-- Cómo organizar y **salir más rápido de los créditos y deudas**.
-- Vender directamente al público y a restaurantes mediante una **Tienda Online pública conectada a la base de datos** que registra los pedidos automáticamente en el panel administrativo y abre **WhatsApp** con el pedido listo.
-
----
-
-## Arquitectura y Seguridad Implementada
-
-- **Backend REST API (`server/index.ts`):** Express 5 + TypeScript + validación estricta con **Zod** + cabeceras de seguridad **Helmet** + limitación de peticiones (rate limiting) en login y pedidos públicos.
-- **Base de Datos Relacional Persistente (`server/db.ts`):** SQLite nativo de Node (`node:sqlite`, modo WAL con claves foráneas y transacciones ACID) almacenada en `server/data/primecore.db` con 13 tablas relacionales (`users`, `business_config`, `ingredients`, `ingredient_purchases`, `products`, `product_recipes`, `customers`, `orders`, `order_items`, `cash_transactions`, `credits`, `credit_payments`, `roadmap_votes`).
-- **Autenticación y Separación Público / Privado (`server/auth.ts`):**
-  - El **Panel Administrativo** está protegido por inicio de sesión con contraseña cifrada (`bcryptjs`) y tokens firmados (`JWT`).
-  - La **Tienda Online pública (`#tienda`)** no requiere inicio de sesión, solo expone productos activos y stock disponible (nunca filtra recetas, costos, finanzas ni datos privados), y al confirmar un pedido el **servidor calcula precios reales, valida existencias, descuenta stock atómicamente y guarda el pedido en SQLite**.
-- **100% compatible con celular (Mobile-First):** Navegación lateral en escritorio, menú deslizable y barra inferior en smartphones.
-
----
-
-## Módulos del Sistema
-
-1. **Inicio / Resumen General (`DashboardPage`):** Selector *Hoy / 7 Días / Mes*, KPIs de ganancia real, ventas, gastos y deudas, flujo de caja, alertas de stock bajo y accesos rápidos.
-2. **Inventario y Costos de Producción (`InventoryPage`):** Productos de venta con ofertas, visibilidad en tienda y recetas conectadas a insumos para calcular costo y margen en vivo; gestión de insumos con historial de compras y variación de precios.
-3. **Caja Diaria (`CashPage`):** Venta rápida (descuenta stock y registra pedido + ingreso en una sola transacción), ingresos y egresos por categoría y medio de pago.
-4. **Pedidos (`OrdersPage`):** Recibe automáticamente los pedidos realizados desde la Tienda Online por cualquier cliente, gestión por estados (`Pendiente` → `En Preparación` → `En Camino` → `Entregado`), cobro automático a Caja y contacto WhatsApp.
-5. **Clientes Estrella (`CustomersPage`):** Seguimiento de volumen semanal y mensual por cliente (ej. *Restaurante El Mesón — 80 paq/semana*), facturación y recordatorios por WhatsApp.
-6. **Ganancias, Finanzas y Créditos (`FinancePage`):** Estado de Resultados simplificado, medidor visual de Punto de Equilibrio, distribución de egresos y **Simulador de Aceleración de Créditos** (abonos extra a capital).
-7. **Pronóstico y Estadísticas (`StatsPage`):** Proyección de ventas del próximo mes, ranking de productos/clientes y cálculo automático de insumos a comprar cruzando demanda proyectada contra recetas y stock.
-8. **Tienda Online Pública (`StorefrontPage`):** Catálogo en `#tienda` sincronizado en tiempo real con SQLite, carrito interactivo, elección obligatoria de **Domicilio** o **Recoger en Punto** y mensaje preescrito hacia WhatsApp.
-9. **Futuras Actualizaciones (`UpdatesPage`):** Hoja de ruta de mejoras futuras con votación guardada en base de datos.
-
----
-
-## Stack Tecnológico
-
-| Capa | Tecnologías |
-| :--- | :--- |
-| **Frontend** | React 19, TypeScript, Vite 6, Tailwind CSS 4, Lucide React, Recharts |
-| **Backend** | Node.js 24, Express 5, TypeScript (`tsx`), Zod, Helmet, CORS |
-| **Autenticación** | `bcryptjs` (hash de contraseñas) + `jsonwebtoken` (JWT) |
-| **Base de Datos** | SQLite relacional nativo (`node:sqlite` en modo WAL) |
-
----
-
-## Estructura del Proyecto
+El proyecto está dividido en **dos aplicaciones independientes**, cada una con su propio `package.json`, para desplegarlas por separado.
 
 ```text
 Sistema_Yuri/
-├── InformacionSYS.txt               # Requerimientos originales del negocio
-├── README.md                        # Documentación general del proyecto
-├── index.html                       # Entrada HTML
-├── package.json                     # Dependencias y scripts (full-stack dev / build / start)
-├── vite.config.ts                   # Configuración Vite + proxy /api -> localhost:4000
-├── tsconfig.json / tsconfig.*.json  # Configuración TypeScript
-├── public/
-│   └── images/                      # Fotografías comerciales de los productos
-│       ├── carne-clasica.jpg
-│       ├── carne-angus.jpg
-│       ├── carne-pollo.jpg
-│       └── carne-bbq.jpg
-├── server/
-│   ├── index.ts                     # API REST Express, rutas públicas/privadas y servidor estático
-│   ├── db.ts                        # Esquema SQLite (13 tablas), seed inicial y consultas
-│   ├── auth.ts                      # Middleware JWT y rate limiter
-│   └── data/                        # Carpeta de la base de datos SQLite local (ignorada en Git)
-└── src/
-    ├── main.tsx                     # Punto de montaje React
-    ├── App.tsx                      # Control de sesión, rutas admin y tienda pública (#tienda)
-    ├── index.css                    # Sistema de diseño y estilos globales
-    ├── types/index.ts               # Tipos TypeScript compartidos entre frontend y backend
-    ├── services/api.ts              # Cliente HTTP con manejo automático de Bearer JWT
-    ├── context/StoreContext.tsx     # Estado global sincronizado en vivo con la API REST
-    ├── data/seedData.ts             # Datos iniciales de demostración
-    ├── utils/calculations.ts        # Costeo por receta, simulador de créditos, pronóstico y WhatsApp
-    ├── components/
-    │   ├── layout/AppLayout.tsx     # Navegación escritorio, móvil, barra inferior y cierre de sesión
-    │   └── ui/                      # BrandLogo, Controls, KpiCard, Modal, Panel, PeriodSelector
-    └── pages/                       # LoginPage + los 9 módulos completos del sistema
+├── backend/        # API REST Express + SQLite + JWT   (despliegue independiente)
+├── frontend/       # App React + Vite + Tailwind        (despliegue independiente)
+├── package.json    # Scripts de conveniencia para desarrollo local (dev / build / start)
+├── InformacionSYS.txt
+└── README.md
 ```
 
 ---
 
-## Instalación y Ejecución
+## Módulos
 
-Requisitos previos: **Node.js 22.5+ / 24+** (incluye `node:sqlite` nativo) y **npm**.
+1. **Inicio:** KPIs de ganancia real, ventas, gastos y deudas (Hoy / 7 Días / Mes), alertas y accesos rápidos.
+2. **Inventario y Costos:** productos de venta con ofertas y visibilidad en tienda; recetas ligadas a insumos que calculan costo y margen en vivo; historial de compras.
+3. **Caja:** venta rápida, ingresos y egresos por categoría y medio de pago.
+4. **Pedidos:** recibe automáticamente los pedidos de la tienda; estados `Pendiente → En Preparación → En Camino → Entregado`; cobro que alimenta Caja.
+5. **Clientes Estrella:** volumen semanal/mensual por cliente y recordatorios por WhatsApp.
+6. **Ganancias y Créditos:** estado de resultados, punto de equilibrio y simulador de abonos extra a capital.
+7. **Pronóstico:** ventas del próximo mes e insumos a comprar según recetas y stock.
+8. **Tienda Online (`#tienda`):** pública, sin login; carrito, domicilio o recoger en punto y mensaje preescrito a WhatsApp.
+9. **Novedades:** hoja de ruta de futuras mejoras.
 
-```bash
-# 1. Clonar el repositorio
-git clone https://github.com/Novato777/yuri_system.git
-cd yuri_system
+## Seguridad
 
-# 2. Instalar dependencias
-npm install
+- Panel administrativo protegido con login (`bcryptjs` + JWT).
+- La tienda pública nunca expone recetas, costos ni finanzas; el servidor recalcula precios, valida stock y lo descuenta de forma transaccional.
+- Validación con Zod, cabeceras Helmet, rate limiting en login y pedidos públicos, y CORS configurable.
 
-# 3. Iniciar Frontend + Backend juntos (desarrollo)
-npm run dev
+---
+
+## Estructura
+
+```text
+backend/
+├── package.json
+├── tsconfig.json
+├── .env.example              # PORT, JWT_SECRET, DB_PATH, CORS_ORIGIN, ADMIN_INITIAL_PASSWORD
+├── data/                     # Base SQLite (primecore.db, ignorada en Git)
+└── src/
+    ├── index.ts              # Rutas API públicas y protegidas
+    ├── db.ts                 # Esquema (13 tablas), seed y consultas
+    ├── auth.ts               # JWT y rate limiter
+    └── shared/               # types, seedData y calculations (copia propia: el backend no depende del frontend)
+
+frontend/
+├── package.json
+├── vite.config.ts            # Proxy /api -> localhost:4000 en desarrollo
+├── .env.example              # VITE_API_URL
+├── index.html
+├── public/images/            # Fotos de productos
+└── src/
+    ├── App.tsx  main.tsx  index.css
+    ├── services/api.ts       # Cliente HTTP con JWT (usa VITE_API_URL)
+    ├── context/StoreContext.tsx
+    ├── components/           # layout/ y ui/
+    ├── pages/                # Login + 9 módulos
+    ├── types/  data/  utils/
 ```
 
-- **Panel Administrativo:** `http://localhost:5173/`
-- **Tienda Online Pública:** `http://localhost:5173/#tienda`
-- **API Backend:** `http://localhost:4000/api/health`
+> `backend/src/shared/*` y `frontend/src/{types,data,utils}` contienen el mismo modelo de dominio. Si cambias un tipo o una fórmula, actualiza ambas copias.
 
-### Credenciales de acceso inicial
-- **Usuario:** `admin`
-- **Contraseña inicial:** `yuri2026` *(se recomienda cambiarla usando `ADMIN_INITIAL_PASSWORD` en producción o mediante `POST /api/auth/change-password`)*.
+---
 
-### Despliegue en Producción (Un solo servidor)
+## Desarrollo local
+
+Requisitos: **Node.js 22.5+** (incluye `node:sqlite`).
 
 ```bash
-# Compilar frontend en dist/
-npm run build
+git clone https://github.com/Novato777/yuri_system.git
+cd yuri_system
+npm run install:all     # instala backend, frontend y raíz
+npm run dev             # levanta API (4000) y web (5173) juntos
+```
 
-# Ejecutar el servidor Express (sirve la API + frontend compilado + SQLite)
+- Panel: http://localhost:5173/  ·  Tienda: http://localhost:5173/#tienda  ·  API: http://localhost:4000/api/health
+- Acceso inicial: usuario `admin`, contraseña `yuri2026` (cámbiala con `ADMIN_INITIAL_PASSWORD` antes del primer arranque o con `POST /api/auth/change-password`).
+
+También se puede trabajar cada app por separado: `npm run dev --prefix backend` y `npm run dev --prefix frontend`.
+
+---
+
+## Despliegue
+
+### Opción A — Separado (recomendado)
+
+**Backend** (Render, Railway, Fly.io, VPS...), carpeta raíz `backend/`:
+
+```bash
+npm install
 npm start
 ```
 
-Variables de entorno opcionales para producción:
-- `PORT` (por defecto `4000`)
-- `JWT_SECRET` (clave secreta larga para firmar tokens JWT)
-- `DB_PATH` (ruta personalizada del archivo `.db` en volumen persistente)
-- `ADMIN_INITIAL_PASSWORD` (contraseña inicial del administrador al crear la base por primera vez)
+Variables: `PORT`, `JWT_SECRET` (obligatoria, larga y aleatoria), `ADMIN_INITIAL_PASSWORD`, `DB_PATH` (apuntando a un **volumen persistente**), `CORS_ORIGIN` (URL del frontend, p. ej. `https://tutienda.com`).
+
+**Frontend** (Vercel, Netlify, Cloudflare Pages...), carpeta raíz `frontend/`:
+
+```bash
+npm install
+npm run build        # genera frontend/dist
+```
+
+Variable de build: `VITE_API_URL=https://api.tudominio.com` (URL del backend, sin `/` final). Configura la redirección SPA a `index.html`.
+
+### Opción B — Un solo servidor
+
+```bash
+npm run build        # compila el frontend
+npm start            # el backend sirve la API y frontend/dist
+```
+
+Usa `FRONTEND_DIST` si la carpeta compilada está en otra ruta.

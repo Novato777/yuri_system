@@ -1,4 +1,6 @@
 const TOKEN_KEY = 'primecore_auth_token';
+// Vacío en desarrollo (proxy de Vite). En producción separada: VITE_API_URL=https://api.tudominio.com
+const API_BASE = ((import.meta.env.VITE_API_URL as string | undefined) || '').replace(/\/$/, '');
 
 export function getAuthToken(): string | null {
   try {
@@ -35,7 +37,7 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const res = await fetch(path, {
+  const res = await fetch(`${API_BASE}${path}`, {
     ...options,
     headers,
   });

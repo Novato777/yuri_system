@@ -18,8 +18,8 @@ import {
   seedBusinessData,
 } from './db';
 import { createRateLimiter, requireAuth, signToken } from './auth';
-import { calculateProductCost, getCurrentTime, getEffectivePrice, getTodayISO } from '../src/utils/calculations';
-import { Order, OrderItem } from '../src/types';
+import { calculateProductCost, getCurrentTime, getEffectivePrice, getTodayISO } from './shared/calculations';
+import { Order, OrderItem } from './shared/types';
 
 // Initialize SQLite database, default admin user & initial seed data if empty
 initSchema();
@@ -35,7 +35,7 @@ app.use(
     contentSecurityPolicy: false, // Allows Vite/Google Fonts seamlessly while preserving X-Frame-Options, X-Content-Type-Options, etc.
   })
 );
-app.use(cors());
+app.use(cors(process.env.CORS_ORIGIN ? { origin: process.env.CORS_ORIGIN.split(',') } : undefined));
 app.use(express.json({ limit: '1mb' }));
 
 const loginLimiter = createRateLimiter(20, 15 * 60 * 1000);
@@ -907,7 +907,7 @@ app.post('/api/reset-demo', requireAuth, (_req, res) => {
 
 /* ==================== PRODUCTION STATIC FRONTEND ==================== */
 
-const distDir = path.resolve(process.cwd(), 'dist');
+const distDir = path.resolve(process.env.FRONTEND_DIST || path.join(process.cwd(), '..', 'frontend', 'dist'));
 if (fs.existsSync(distDir)) {
   app.use(express.static(distDir));
   app.get('/{*splat}', (req, res, next) => {

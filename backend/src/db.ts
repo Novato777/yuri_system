@@ -10,7 +10,7 @@ import {
   Ingredient,
   Order,
   Product,
-} from '../src/types';
+} from './shared/types';
 import {
   INITIAL_CONFIG,
   INITIAL_CREDITS,
@@ -19,9 +19,9 @@ import {
   INITIAL_ORDERS,
   INITIAL_PRODUCTS,
   INITIAL_TRANSACTIONS,
-} from '../src/data/seedData';
+} from './shared/seedData';
 
-const DATA_DIR = path.resolve(process.cwd(), 'server', 'data');
+const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, 'primecore.db');
 
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
