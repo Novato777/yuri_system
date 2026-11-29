@@ -21,8 +21,8 @@ const FEATURES = ['feat-lotes', 'feat-whatsapp-bot'];
 const day = (ago: number) => getTodayISO(new Date(Date.now() - ago * 86_400_000));
 const phone = (n: number) => `5700000000${String(n).padStart(2, '0')}`;
 
-function remove() {
-  db.exec(`
+async function remove() {
+  await db.exec(`
     DELETE FROM cash_transactions WHERE id LIKE 'demo-%' OR related_order_id LIKE 'demo-%'
       OR related_credit_id LIKE 'demo-%' OR related_customer_id LIKE 'demo-%';
     DELETE FROM orders WHERE id LIKE 'demo-%';
@@ -32,16 +32,16 @@ function remove() {
     DELETE FROM ingredients WHERE id LIKE 'demo-%';
   `);
   const vote = db.prepare('DELETE FROM roadmap_votes WHERE feature_id = ?');
-  FEATURES.forEach((f) => vote.run(f));
-  db.prepare(
+  for (const f of FEATURES) await vote.run(f);
+  await db.prepare(
     `UPDATE business_config SET business_name = 'Mi negocio', whatsapp_number = '', pickup_address = '',
      store_slogan = '', delivery_fee = 0, free_delivery_from = 0 WHERE id = 1 AND whatsapp_number = ?`
   ).run(DEMO_CONFIG.whatsapp);
 }
 
-function insert() {
+async function insert() {
   // Datos del negocio: solo si todavía no los has configurado
-  db.prepare(
+  await db.prepare(
     `UPDATE business_config SET business_name = ?, whatsapp_number = ?, pickup_address = ?, store_slogan = ?,
      delivery_fee = ?, free_delivery_from = ? WHERE id = 1 AND whatsapp_number = ''`
   ).run(DEMO_CONFIG.name, DEMO_CONFIG.whatsapp, DEMO_CONFIG.address, DEMO_CONFIG.slogan, DEMO_CONFIG.fee, DEMO_CONFIG.freeFrom);
@@ -82,16 +82,16 @@ function insert() {
     `INSERT INTO ingredient_purchases (id, ingredient_id, date, quantity, unit_cost, total_cost, supplier, notes)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   );
-  ingredients.forEach(([key, name, cat, unit, stock, min, cost, supplier, qty], i) => {
+  for (const [i, [key, name, cat, unit, stock, min, cost, supplier, qty]] of ingredients.entries()) {
     const id = `demo-ing-${key}`;
-    insIng.run(id, name, cat, unit, stock, min, cost, supplier, day(i + 1));
-    [44 + i, 22 + i, i + 1].forEach((ago, n) => {
+    await insIng.run(id, name, cat, unit, stock, min, cost, supplier, day(i + 1));
+    for (const [n, ago] of [44 + i, 22 + i, i + 1].entries()) {
       const unitCost = Math.round(cost * (0.95 + n * 0.025));
       const total = Math.round(qty * unitCost);
-      insPur.run(`demo-pur-${key}-${n}`, id, day(ago), qty, unitCost, total, supplier, n === 2 ? 'Compra más reciente' : null);
-      tx(ago, 'expense', 'Compra Insumos', `Compra ${qty} ${unit} ${name} (${supplier})`, total);
-    });
-  });
+      await insPur.run(`demo-pur-${key}-${n}`, id, day(ago), qty, unitCost, total, supplier, n === 2 ? 'Compra más reciente' : null);
+      await tx(ago, 'expense', 'Compra Insumos', `Compra ${qty} ${unit} ${name} (${supplier})`, total);
+    }
+  }
 
   /* ---------- Productos y recetas ---------- */
   const products = [
@@ -109,11 +109,11 @@ function insert() {
   const insRec = db.prepare('INSERT INTO product_recipes (product_id, ingredient_id, quantity) VALUES (?, ?, ?)');
   const costs: number[] = [];
   for (const p of products) {
-    insProd.run(p.id, p.name, p.desc, p.cat, p.pres, p.units, p.stock, p.min, p.price, p.offer, p.offer ? 1 : 0,
+    await insProd.run(p.id, p.name, p.desc, p.cat, p.pres, p.units, p.stock, p.min, p.price, p.offer, p.offer ? 1 : 0,
       p.label, p.show, `/images/carne-${p.img}.jpg`, p.extra);
     let cost = p.extra;
     for (const [key, qty] of Object.entries(p.recipe)) {
-      insRec.run(p.id, `demo-ing-${key}`, qty);
+      await insRec.run(p.id, `demo-ing-${key}`, qty);
       cost += qty * ingredients.find((i) => i[0] === key)![6];
     }
     costs.push(Math.round(cost));
@@ -133,10 +133,10 @@ function insert() {
     `INSERT INTO customers (id, name, type, contact_name, phone, address, weekly_target_packs, favorite_product_id,
      is_star, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
-  customers.forEach(([name, type, contact, target, fav, star, note], i) => {
-    insCli.run(`demo-cli-${i}`, name, type, contact, phone(i + 1), `Carrera ${10 + i} # ${20 + i}-30 (muestra)`, target,
+  for (const [i, [name, type, contact, target, fav, star, note]] of customers.entries()) {
+    await insCli.run(`demo-cli-${i}`, name, type, contact, phone(i + 1), `Carrera ${10 + i} # ${20 + i}-30 (muestra)`, target,
       products[fav].id, star, note, day(90 - i * 7));
-  });
+  }
 
   /* ---------- Pedidos y ventas (60 días) ---------- */
   const insOrder = db.prepare(
@@ -150,23 +150,23 @@ function insert() {
   const methods = ['Transferencia', 'Efectivo', 'Nequi / Daviplata'];
   const sources = ['App / Directo', 'WhatsApp', 'Tienda Online'];
   let orderSeq = 0;
-  const order = (ago: number, cli: number, lines: [number, number][], status: string, paid: boolean, time: string) => {
+  const order = async (ago: number, cli: number, lines: [number, number][], status: string, paid: boolean, time: string) => {
     const n = ++orderSeq;
     const id = `demo-ord-${n}`;
-    const code = getNextOrderCode();
+    const code = await getNextOrderCode();
     const c = customers[cli];
     const source = sources[n % 3];
     const delivery = c[0].startsWith('Food Truck') || n % 5 === 0 ? 'recoger' : 'domicilio';
     const method = paid ? methods[n % 3] : 'Crédito';
     const total = lines.reduce((sum, [p, q]) => sum + (products[p].offer ?? products[p].price) * q, 0);
-    insOrder.run(id, code, day(ago), time, `demo-cli-${cli}`, c[0], phone(cli + 1), source, delivery,
+    await insOrder.run(id, code, day(ago), time, `demo-cli-${cli}`, c[0], phone(cli + 1), source, delivery,
       delivery === 'domicilio' ? `Carrera ${10 + cli} # ${20 + cli}-30 (muestra)` : null,
       n % 6 === 0 ? 'Entregar antes del mediodía' : null, total, status, paid ? 1 : 0, method);
     for (const [p, q] of lines) {
-      insItem.run(id, products[p].id, products[p].name, q, products[p].offer ?? products[p].price, costs[p]);
+      await insItem.run(id, products[p].id, products[p].name, q, products[p].offer ?? products[p].price, costs[p]);
     }
     if (paid) {
-      tx(ago, 'income', source === 'Tienda Online' ? 'Pedido Tienda' : 'Venta Directa', `Pedido #${code} — ${c[0]}`,
+      await tx(ago, 'income', source === 'Tienda Online' ? 'Pedido Tienda' : 'Venta Directa', `Pedido #${code} — ${c[0]}`,
         total, method, { order: id, customer: `demo-cli-${cli}` }, time);
     }
   };
@@ -178,30 +178,30 @@ function insert() {
     const qty = cli === 5 ? 2 + (i % 3) : 10 + ((i * 7) % 15) + (ago < 30 ? 4 : 0);
     const lines: [number, number][] = [[fav, qty]];
     if (i % 3 === 0 && cli !== 5) lines.push([(fav + 1) % 4, 4 + (i % 5)]);
-    order(ago, cli, lines, 'Entregado', true, `${String(8 + (i % 9)).padStart(2, '0')}:${i % 2 ? '15' : '40'}`);
+    await order(ago, cli, lines, 'Entregado', true, `${String(8 + (i % 9)).padStart(2, '0')}:${i % 2 ? '15' : '40'}`);
   }
   // Por cobrar, cancelado y pedidos en curso
-  order(6, 1, [[1, 12]], 'Entregado', false, '11:00');
-  order(4, 4, [[2, 8], [3, 4]], 'Entregado', false, '16:20');
-  order(2, 3, [[3, 10]], 'Cancelado', false, '09:10');
-  order(1, 2, [[0, 40], [1, 10]], 'En Camino', false, '08:00');
-  order(0, 0, [[0, 30]], 'Entregado', true, '07:45');
-  order(0, 5, [[2, 3]], 'Entregado', true, '08:20');
-  order(0, 1, [[1, 10], [3, 5]], 'En Preparación', false, '09:00');
-  order(0, 4, [[2, 12]], 'Pendiente', false, '09:35');
-  order(0, 3, [[3, 15], [0, 8]], 'Pendiente', true, '10:05');
+  await order(6, 1, [[1, 12]], 'Entregado', false, '11:00');
+  await order(4, 4, [[2, 8], [3, 4]], 'Entregado', false, '16:20');
+  await order(2, 3, [[3, 10]], 'Cancelado', false, '09:10');
+  await order(1, 2, [[0, 40], [1, 10]], 'En Camino', false, '08:00');
+  await order(0, 0, [[0, 30]], 'Entregado', true, '07:45');
+  await order(0, 5, [[2, 3]], 'Entregado', true, '08:20');
+  await order(0, 1, [[1, 10], [3, 5]], 'En Preparación', false, '09:00');
+  await order(0, 4, [[2, 12]], 'Pendiente', false, '09:35');
+  await order(0, 3, [[3, 15], [0, 8]], 'Pendiente', true, '10:05');
 
   /* ---------- Otros movimientos de caja ---------- */
   for (const m of [33, 3]) {
-    tx(m, 'expense', 'Arriendo y Servicios', 'Arriendo de la planta', 1800000);
-    tx(m - 1, 'expense', 'Arriendo y Servicios', 'Luz, agua y gas', 520000);
+    await tx(m, 'expense', 'Arriendo y Servicios', 'Arriendo de la planta', 1800000);
+    await tx(m - 1, 'expense', 'Arriendo y Servicios', 'Luz, agua y gas', 520000);
   }
-  [50, 35, 20, 5].forEach((ago) => tx(ago, 'expense', 'Nómina y Mano de Obra', 'Pago quincena operarios', 1400000));
-  [40, 26, 12, 2, 0].forEach((ago) => tx(ago, 'expense', 'Transporte y Domicilios', 'Gasolina y domicilios', 95000, 'Efectivo'));
-  tx(15, 'expense', 'Otros Gastos', 'Mantenimiento de la moledora', 180000, 'Efectivo');
-  tx(0, 'expense', 'Otros Gastos', 'Elementos de aseo', 45000, 'Efectivo');
-  tx(8, 'income', 'Pago Cliente', 'Abono de cliente a su cuenta', 350000, 'Transferencia', { customer: 'demo-cli-1' });
-  tx(10, 'income', 'Otros Ingresos', 'Venta de recortes y grasa', 120000, 'Efectivo');
+  for (const ago of [50, 35, 20, 5]) await tx(ago, 'expense', 'Nómina y Mano de Obra', 'Pago quincena operarios', 1400000);
+  for (const ago of [40, 26, 12, 2, 0]) await tx(ago, 'expense', 'Transporte y Domicilios', 'Gasolina y domicilios', 95000, 'Efectivo');
+  await tx(15, 'expense', 'Otros Gastos', 'Mantenimiento de la moledora', 180000, 'Efectivo');
+  await tx(0, 'expense', 'Otros Gastos', 'Elementos de aseo', 45000, 'Efectivo');
+  await tx(8, 'income', 'Pago Cliente', 'Abono de cliente a su cuenta', 350000, 'Transferencia', { customer: 'demo-cli-1' });
+  await tx(10, 'income', 'Otros Ingresos', 'Venta de recortes y grasa', 120000, 'Efectivo');
 
   /* ---------- Préstamos y pagos ---------- */
   // [id, nombre, prestamista, categoría, inicial, saldo, interés, cuota, día, meses de antigüedad]
@@ -216,40 +216,37 @@ function insert() {
      monthly_installment, due_day, start_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
   const insPay = db.prepare('INSERT INTO credit_payments (id, credit_id, date, amount, type) VALUES (?, ?, ?, ?, ?)');
-  credits.forEach(([key, name, lender, cat, initial, balance, rate, quota, due, months], i) => {
+  for (const [i, [key, name, lender, cat, initial, balance, rate, quota, due, months]] of credits.entries()) {
     const id = `demo-cred-${key}`;
-    insCred.run(id, name, lender, cat, initial, balance, rate, quota, due, day(months * 30));
-    [34 + i, 4 + i].forEach((ago, n) => {
-      insPay.run(`demo-cp-${key}-${n}`, id, day(ago), quota, 'Cuota Regular');
-      tx(ago, 'expense', 'Pago Crédito', `Cuota Regular — ${name} (${lender})`, quota, 'Transferencia', { credit: id });
-    });
-  });
+    await insCred.run(id, name, lender, cat, initial, balance, rate, quota, due, day(months * 30));
+    for (const [n, ago] of [34 + i, 4 + i].entries()) {
+      await insPay.run(`demo-cp-${key}-${n}`, id, day(ago), quota, 'Cuota Regular');
+      await tx(ago, 'expense', 'Pago Crédito', `Cuota Regular — ${name} (${lender})`, quota, 'Transferencia', { credit: id });
+    }
+  }
 
-  const vote = db.prepare('INSERT OR IGNORE INTO roadmap_votes (feature_id) VALUES (?)');
-  FEATURES.forEach((f) => vote.run(f));
+  const vote = db.prepare('INSERT INTO roadmap_votes (feature_id) VALUES (?) ON CONFLICT DO NOTHING');
+  for (const f of FEATURES) await vote.run(f);
 }
 
-initSchema();
-ensureConfig();
+await initSchema();
+await ensureConfig();
 const deleting = process.argv.includes('--borrar');
 
-if (!deleting && db.prepare("SELECT 1 FROM products WHERE id LIKE 'demo-%'").get()) {
+if (!deleting && (await db.prepare("SELECT 1 FROM products WHERE id LIKE 'demo-%'").get())) {
   console.log('Los datos de demostración ya están cargados. Para quitarlos: npm run demo -- --borrar');
+  await db.close();
   process.exit(0);
 }
 
-db.exec('BEGIN IMMEDIATE');
-try {
-  if (deleting) remove();
-  else insert();
-  db.exec('COMMIT');
-} catch (err) {
-  db.exec('ROLLBACK');
-  throw err;
-}
+await db.transaction(async () => {
+  if (deleting) await remove();
+  else await insert();
+});
 
 for (const table of ['products', 'ingredients', 'customers', 'orders', 'cash_transactions', 'credits']) {
-  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM ${table}`).get() as { total: number };
+  const { total } = (await db.prepare(`SELECT COUNT(*) AS total FROM ${table}`).get()) as { total: number };
   console.log(`  ${table}: ${total}`);
 }
 console.log(deleting ? '✓ Datos de demostración borrados.' : '✓ Datos de demostración cargados.');
+await db.close();

@@ -80,19 +80,19 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ action, onActionHa
     setPName('');
     setPDesc('Carne artesanal seleccionada, lista para plancha o parrilla.');
     setPCategory('Res');
-    setPPresentation('Paquete x10 und (1.5 kg)');
+    setPPresentation('');
     setPUnits(10);
-    setPStock(25);
-    setPMinStock(15);
-    setPPrice(46000);
+    setPStock(0);
+    setPMinStock(5);
+    setPPrice(0);
     setPIsOffer(false);
-    setPOfferPrice(42000);
+    setPOfferPrice(0);
     setPOfferLabel('Oferta');
     setPShowStore(true);
-    setPExtraCost(2200);
+    setPExtraCost(0);
     setPImage('/images/carne-clasica.jpg');
     saver.clearError();
-    setPRecipe(ingredients.length > 0 ? [{ ingredientId: ingredients[0].id, quantity: 1.4 }] : []);
+    setPRecipe([]);
     setShowProductModal(true);
   };
 

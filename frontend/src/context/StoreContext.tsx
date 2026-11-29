@@ -230,13 +230,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
   }, [loadPublicStore]);
 
-  // Background refresh every 20s when logged in so new online orders from customers appear live
+  // Actualiza los datos solo con el sistema a la vista: en segundo plano no gasta horas de la base de datos
   useEffect(() => {
     if (!user || mustChangePassword) return;
-    const timer = window.setInterval(() => {
-      loadAdminState().catch(() => {});
-    }, 20000);
-    return () => window.clearInterval(timer);
+    const refresh = () => {
+      if (document.visibilityState === 'visible') loadAdminState().catch(() => {});
+    };
+    const timer = window.setInterval(refresh, 30_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }, [user, mustChangePassword, loadAdminState]);
 
   const login: StoreContextValue['login'] = async (username, password) => {

@@ -38,9 +38,9 @@ import { calculateProductCost, getCurrentTime, getEffectivePrice, getTodayISO } 
 import { Order, OrderItem } from './shared/types';
 
 // Base vacía: sin usuarios ni datos de ejemplo. El super admin se crea con `npm run superadmin`
-initSchema();
-ensureConfig();
-const pushPublicKey = initPush();
+await initSchema();
+await ensureConfig();
+const pushPublicKey = await initPush();
 
 const app = express();
 const PORT = Number(process.env.PORT || 4000);
@@ -111,6 +111,40 @@ const imageUrl = z
     'Imagen inválida.'
   );
 
+/**
+ * Las operaciones que cambian datos se atienden de una en una: así dos pedidos o pagos simultáneos
+ * no leen el mismo saldo, stock o número de pedido. Supone un solo servidor.
+ */
+let writeQueue: Promise<void> = Promise.resolve();
+function serializeWrites(req: Request, res: Response, next: NextFunction) {
+  const skip = ['GET', 'HEAD', 'OPTIONS'].includes(req.method) || /^\/(auth\/login|superadmin\/login|push\/test)$/.test(req.path);
+  if (skip) {
+    next();
+    return;
+  }
+  const previous = writeQueue;
+  let release!: () => void;
+  const done = new Promise<void>((resolve) => (release = resolve));
+  // El siguiente espera a los anteriores Y a este, aunque este se abandone antes de su turno
+  writeQueue = previous.then(() => done);
+  void previous.then(() => {
+    // Quien se desconectó mientras esperaba no se ejecuta
+    if (res.destroyed) {
+      release();
+      return;
+    }
+    // Se libera cuando el servidor termina de responder, no cuando el celular pierde la señal
+    const safety = setTimeout(release, 30_000);
+    const end = res.end;
+    res.end = function (this: Response, ...args: unknown[]) {
+      clearTimeout(safety);
+      release();
+      return (end as (...a: unknown[]) => Response).apply(this, args);
+    } as typeof res.end;
+    next();
+  });
+}
+
 /* ==================== SECURITY MIDDLEWARE ==================== */
 
 // Detrás de un proxy/hosting (Render, Railway, Nginx...) define TRUST_PROXY=1 para ver la IP real
@@ -170,7 +204,9 @@ app.use('/api', (_req, res, next) => {
 
 /* ==================== HEALTH ==================== */
 
-app.get('/api/health', (_req, res) => {
+app.use('/api', serializeWrites);
+
+app.get('/api/health', async (_req, res) => {
   res.json({ ok: true });
 });
 
@@ -184,8 +220,8 @@ const loginSchema = z.object({
 // Hash ficticio para que el tiempo de respuesta sea igual exista o no el usuario
 const DUMMY_HASH = bcrypt.hashSync(randomUUID(), 12);
 
-function getMustChange(userId: string): boolean {
-  const row = db.prepare('SELECT must_change_password FROM users WHERE id = ?').get(userId) as
+async function getMustChange(userId: string): Promise<boolean> {
+  const row = (await db.prepare('SELECT must_change_password FROM users WHERE id = ?').get(userId)) as
     | { must_change_password: number }
     | undefined;
   return Boolean(row?.must_change_password);
@@ -193,7 +229,7 @@ function getMustChange(userId: string): boolean {
 
 /** Login por rol: cada puerta solo acepta cuentas de su tipo y responde igual ante cualquier fallo */
 function loginHandler(role: Role) {
-  return (req: Request, res: Response) => {
+  return async (req: Request, res: Response) => {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Ingresa usuario y contraseña válidos.' });
@@ -210,12 +246,12 @@ function loginHandler(role: Role) {
       return;
     }
 
-    const user = db
+    const user = (await db
       .prepare(
         `SELECT id, username, password_hash, full_name, role, token_version FROM users
          WHERE LOWER(username) = LOWER(?) AND role = ? AND active = 1`
       )
-      .get(username, role) as
+      .get(username, role)) as
       | { id: string; username: string; password_hash: string; full_name: string; role: string; token_version: number }
       | undefined;
 
@@ -229,7 +265,7 @@ function loginHandler(role: Role) {
 
     const payload = { userId: user.id, username: user.username, fullName: user.full_name, role: user.role };
     const token = signToken(payload, Number(user.token_version));
-    res.json({ token, user: payload, mustChangePassword: getMustChange(user.id) });
+    res.json({ token, user: payload, mustChangePassword: await getMustChange(user.id) });
   };
 }
 
@@ -237,8 +273,8 @@ app.post('/api/auth/login', loginLimiter, loginHandler('admin'));
 app.post('/api/superadmin/login', createRateLimiter(5, 15 * 60 * 1000), loginHandler('superadmin'));
 app.use('/api/superadmin', requireSuperAdmin, createSuperAdminRouter());
 
-app.get('/api/auth/me', requireAuth, (req, res) => {
-  res.json({ user: req.user, mustChangePassword: getMustChange(req.user!.userId) });
+app.get('/api/auth/me', requireAuth, async (req, res) => {
+  res.json({ user: req.user, mustChangePassword: await getMustChange(req.user!.userId) });
 });
 
 const changePasswordSchema = z.object({
@@ -251,7 +287,7 @@ const changePasswordSchema = z.object({
 
 const WEAK_PASSWORDS = new Set(['12345678', '123456789', 'password', 'contraseña', 'admin123', 'qwerty123']);
 
-app.post('/api/auth/change-password', loginLimiter, requireAuth, (req, res) => {
+app.post('/api/auth/change-password', loginLimiter, requireAuth, async (req, res) => {
   const parsed = changePasswordSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: firstIssue(parsed.error, 'Datos inválidos.') });
@@ -267,9 +303,9 @@ app.post('/api/auth/change-password', loginLimiter, requireAuth, (req, res) => {
     return;
   }
 
-  const user = db
+  const user = (await db
     .prepare('SELECT id, password_hash, token_version FROM users WHERE id = ?')
-    .get(req.user!.userId) as { id: string; password_hash: string; token_version: number } | undefined;
+    .get(req.user!.userId)) as { id: string; password_hash: string; token_version: number } | undefined;
 
   if (!user || !bcrypt.compareSync(currentPassword, user.password_hash)) {
     res.status(400).json({ error: 'La contraseña actual no es correcta.' });
@@ -279,7 +315,7 @@ app.post('/api/auth/change-password', loginLimiter, requireAuth, (req, res) => {
   const newHash = bcrypt.hashSync(newPassword, 12);
   const nextVersion = Number(user.token_version) + 1;
   // Subir la versión invalida TODAS las sesiones abiertas en otros dispositivos
-  db.prepare('UPDATE users SET password_hash = ?, token_version = ?, must_change_password = 0 WHERE id = ?').run(
+  await db.prepare('UPDATE users SET password_hash = ?, token_version = ?, must_change_password = 0 WHERE id = ?').run(
     newHash,
     nextVersion,
     user.id
@@ -289,8 +325,8 @@ app.post('/api/auth/change-password', loginLimiter, requireAuth, (req, res) => {
 });
 
 /** Rutas administrativas: sesión válida y contraseña inicial ya cambiada */
-function requirePasswordChanged(req: Request, res: Response, next: NextFunction) {
-  if (getMustChange(req.user!.userId)) {
+async function requirePasswordChanged(req: Request, res: Response, next: NextFunction) {
+  if (await getMustChange(req.user!.userId)) {
     res.status(403).json({ error: 'Debes cambiar la contraseña inicial antes de continuar.', code: 'PASSWORD_CHANGE_REQUIRED' });
     return;
   }
@@ -302,15 +338,13 @@ app.use('/api/push', ...admin, createPushRouter(pushPublicKey));
 
 /* ==================== PUBLIC STOREFRONT API ==================== */
 
-app.get('/api/public/store', (_req, res) => {
-  res.json({
-    config: getPublicConfig(),
-    products: getPublicProducts(),
-  });
+app.get('/api/public/store', async (_req, res) => {
+  const [config, products] = await Promise.all([getPublicConfig(), getPublicProducts()]);
+  res.json({ config, products });
 });
 
-app.get('/api/public/logo', (_req, res) => {
-  const logo = db.prepare('SELECT mime, data FROM business_logo WHERE id = 1').get() as
+app.get('/api/public/logo', async (_req, res) => {
+  const logo = (await db.prepare('SELECT mime, data FROM business_logo WHERE id = 1').get()) as
     | { mime: string; data: Uint8Array }
     | undefined;
   if (!logo) {
@@ -349,10 +383,8 @@ const createOrderSchema = z.object({
 /** Máximo de paquetes por producto en un pedido de la tienda pública (frena pedidos falsos que vacían el stock) */
 const PUBLIC_MAX_QTY = 200;
 
-function createOrderInDb(input: z.infer<typeof createOrderSchema>, isPublic: boolean): Order {
-  const config = getConfig();
-  const allProducts = getProducts(false);
-  const allIngredients = getIngredients();
+async function createOrderInDb(input: z.infer<typeof createOrderSchema>, isPublic: boolean): Promise<Order> {
+  const [config, allProducts, allIngredients] = await Promise.all([getConfig(), getProducts(false), getIngredients()]);
 
   if (isPublic && input.deliveryType === 'domicilio' && !input.address?.trim()) {
     throw new HttpError(400, 'Escribe la dirección para el domicilio.');
@@ -390,10 +422,9 @@ function createOrderInDb(input: z.infer<typeof createOrderSchema>, isPublic: boo
   const paid = isPublic ? false : Boolean(input.paid);
   const source = isPublic ? 'Tienda Online' : input.source;
 
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const code = getNextOrderCode();
-    db.prepare(`
+  await db.transaction(async () => {
+    const code = await getNextOrderCode();
+    await db.prepare(`
       INSERT INTO orders
       (id, code, date, time, customer_id, customer_name, customer_phone, source, delivery_type, address, notes, total, status, paid, payment_method)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pendiente', ?, ?)
@@ -421,23 +452,23 @@ function createOrderInDb(input: z.infer<typeof createOrderSchema>, isPublic: boo
     // Tienda pública: descuento atómico, solo si hay stock suficiente (nunca vende de más)
     const decStockStrict = db.prepare('UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?');
     // Panel admin: se permite registrar aunque el inventario no esté al día (no baja de 0)
-    const decStockAdmin = db.prepare('UPDATE products SET stock = MAX(0, stock - ?) WHERE id = ?');
+    const decStockAdmin = db.prepare('UPDATE products SET stock = GREATEST(0, stock - ?) WHERE id = ?');
 
     for (const item of orderItems) {
-      insItem.run(orderId, item.productId, item.productName, item.quantity, item.unitPrice, item.unitCost);
+      await insItem.run(orderId, item.productId, item.productName, item.quantity, item.unitPrice, item.unitCost);
       if (isPublic) {
-        const r = decStockStrict.run(item.quantity, item.productId, item.quantity);
+        const r = await decStockStrict.run(item.quantity, item.productId, item.quantity);
         if (Number(r.changes) === 0) {
           const current = allProducts.find((p) => p.id === item.productId);
           throw new HttpError(409, `No hay suficiente "${item.productName}" (disponible: ${current?.stock ?? 0}).`);
         }
       } else {
-        decStockAdmin.run(item.quantity, item.productId);
+        await decStockAdmin.run(item.quantity, item.productId);
       }
     }
 
     if (paid) {
-      db.prepare(`
+      await db.prepare(`
         INSERT INTO cash_transactions
         (id, date, time, type, category, description, amount, payment_method, related_order_id, related_customer_id, related_credit_id)
         VALUES (?, ?, ?, 'income', ?, ?, ?, ?, ?, ?, NULL)
@@ -454,26 +485,22 @@ function createOrderInDb(input: z.infer<typeof createOrderSchema>, isPublic: boo
       );
     }
 
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+  });
 
-  return getOrders().find((o) => o.id === orderId)!;
+  return (await getOrders()).find((o) => o.id === orderId)!;
 }
 
-app.post('/api/public/orders', publicOrderLimiter, publicOrderGlobalLimiter, (req, res) => {
+app.post('/api/public/orders', publicOrderLimiter, publicOrderGlobalLimiter, async (req, res) => {
   const parsed = createOrderSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: firstIssue(parsed.error, 'Revisa los datos del pedido.') });
     return;
   }
   try {
-    const productsBefore = getProducts(false);
-    const order = createOrderInDb(parsed.data, true);
+    const productsBefore = await getProducts(false);
+    const order = await createOrderInDb(parsed.data, true);
     // Aviso al celular del negocio, sin hacer esperar al comprador
-    notifyStoreOrder(order, productsBefore, getProducts(false));
+    notifyStoreOrder(order, productsBefore, await getProducts(false));
     // El cliente solo recibe su resumen: el pedido interno incluye el costo de producción
     res.status(201).json({
       order: {
@@ -481,7 +508,7 @@ app.post('/api/public/orders', publicOrderLimiter, publicOrderGlobalLimiter, (re
         total: order.total,
         items: order.items.map((i) => ({ productId: i.productId, quantity: i.quantity, unitPrice: i.unitPrice })),
       },
-      products: getPublicProducts(),
+      products: await getPublicProducts(),
     });
   } catch (err) {
     sendError(res, err, 'No se pudo crear el pedido. Inténtalo de nuevo.');
@@ -490,8 +517,8 @@ app.post('/api/public/orders', publicOrderLimiter, publicOrderGlobalLimiter, (re
 
 /* ==================== PROTECTED ADMIN API ==================== */
 
-app.get('/api/state', ...admin, (_req, res) => {
-  res.json(getFullState());
+app.get('/api/state', ...admin, async (_req, res) => {
+  res.json(await getFullState());
 });
 
 /* --- Products --- */
@@ -522,7 +549,7 @@ const productSchema = z.object({
     .default([]),
 });
 
-app.post('/api/products', ...admin, (req, res) => {
+app.post('/api/products', ...admin, async (req, res) => {
   const parsed = productSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: firstIssue(parsed.error, 'Datos de producto inválidos.') });
@@ -531,45 +558,44 @@ app.post('/api/products', ...admin, (req, res) => {
   const p = parsed.data;
   const id = newId('prod');
 
-  db.exec('BEGIN');
   try {
-    db.prepare(`
-      INSERT INTO products
-      (id, name, short_desc, category, presentation, units_per_pack, stock, min_stock, price, offer_price, is_offer, offer_label, show_in_store, image, extra_production_cost)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      id,
-      p.name,
-      p.shortDesc,
-      p.category,
-      p.presentation,
-      p.unitsPerPack,
-      p.stock,
-      p.minStock,
-      p.price,
-      p.isOffer ? p.offerPrice ?? null : null,
-      p.isOffer ? 1 : 0,
-      p.isOffer ? p.offerLabel ?? null : null,
-      p.showInStore ? 1 : 0,
-      p.image,
-      p.extraProductionCost
-    );
+    await db.transaction(async () => {
+      await db.prepare(`
+        INSERT INTO products
+        (id, name, short_desc, category, presentation, units_per_pack, stock, min_stock, price, offer_price, is_offer, offer_label, show_in_store, image, extra_production_cost)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        id,
+        p.name,
+        p.shortDesc,
+        p.category,
+        p.presentation,
+        p.unitsPerPack,
+        p.stock,
+        p.minStock,
+        p.price,
+        p.isOffer ? p.offerPrice ?? null : null,
+        p.isOffer ? 1 : 0,
+        p.isOffer ? p.offerLabel ?? null : null,
+        p.showInStore ? 1 : 0,
+        p.image,
+        p.extraProductionCost
+      );
 
-    const insRec = db.prepare('INSERT OR REPLACE INTO product_recipes (product_id, ingredient_id, quantity) VALUES (?, ?, ?)');
-    for (const r of p.recipe) {
-      insRec.run(id, r.ingredientId, r.quantity);
-    }
-    db.exec('COMMIT');
-    res.status(201).json(getFullState());
+      const insRec = db.prepare('INSERT INTO product_recipes (product_id, ingredient_id, quantity) VALUES (?, ?, ?) ON CONFLICT (product_id, ingredient_id) DO UPDATE SET quantity = EXCLUDED.quantity');
+      for (const r of p.recipe) {
+        await insRec.run(id, r.ingredientId, r.quantity);
+      }
+    });
+    res.status(201).json(await getFullState());
   } catch (err) {
-    db.exec('ROLLBACK');
     sendError(res, err, 'No se pudo guardar el producto. Revisa la receta e inténtalo de nuevo.');
   }
 });
 
-app.put('/api/products/:id', ...admin, (req, res) => {
+app.put('/api/products/:id', ...admin, async (req, res) => {
   const id = String(req.params.id);
-  const existing = getProducts(false).find((p) => p.id === id);
+  const existing = (await getProducts(false)).find((p) => p.id === id);
   if (!existing) {
     res.status(404).json({ error: 'Producto no encontrado.' });
     return;
@@ -583,61 +609,60 @@ app.put('/api/products/:id', ...admin, (req, res) => {
   }
   const p = parsed.data;
 
-  db.exec('BEGIN');
   try {
-    db.prepare(`
-      UPDATE products SET
-        name = ?, short_desc = ?, category = ?, presentation = ?, units_per_pack = ?,
-        stock = ?, min_stock = ?, price = ?, offer_price = ?, is_offer = ?,
-        offer_label = ?, show_in_store = ?, image = ?, extra_production_cost = ?
-      WHERE id = ?
-    `).run(
-      p.name,
-      p.shortDesc,
-      p.category,
-      p.presentation,
-      p.unitsPerPack,
-      p.stock,
-      p.minStock,
-      p.price,
-      p.isOffer ? p.offerPrice ?? null : null,
-      p.isOffer ? 1 : 0,
-      p.isOffer ? p.offerLabel ?? null : null,
-      p.showInStore ? 1 : 0,
-      p.image,
-      p.extraProductionCost,
-      id
-    );
+    await db.transaction(async () => {
+      await db.prepare(`
+        UPDATE products SET
+          name = ?, short_desc = ?, category = ?, presentation = ?, units_per_pack = ?,
+          stock = ?, min_stock = ?, price = ?, offer_price = ?, is_offer = ?,
+          offer_label = ?, show_in_store = ?, image = ?, extra_production_cost = ?
+        WHERE id = ?
+      `).run(
+        p.name,
+        p.shortDesc,
+        p.category,
+        p.presentation,
+        p.unitsPerPack,
+        p.stock,
+        p.minStock,
+        p.price,
+        p.isOffer ? p.offerPrice ?? null : null,
+        p.isOffer ? 1 : 0,
+        p.isOffer ? p.offerLabel ?? null : null,
+        p.showInStore ? 1 : 0,
+        p.image,
+        p.extraProductionCost,
+        id
+      );
 
-    if (body.recipe !== undefined) {
-      db.prepare('DELETE FROM product_recipes WHERE product_id = ?').run(id);
-      const insRec = db.prepare('INSERT OR REPLACE INTO product_recipes (product_id, ingredient_id, quantity) VALUES (?, ?, ?)');
-      for (const r of p.recipe) {
-        insRec.run(id, r.ingredientId, r.quantity);
+      if (body.recipe !== undefined) {
+        await db.prepare('DELETE FROM product_recipes WHERE product_id = ?').run(id);
+        const insRec = db.prepare('INSERT INTO product_recipes (product_id, ingredient_id, quantity) VALUES (?, ?, ?) ON CONFLICT (product_id, ingredient_id) DO UPDATE SET quantity = EXCLUDED.quantity');
+        for (const r of p.recipe) {
+          await insRec.run(id, r.ingredientId, r.quantity);
+        }
       }
-    }
-    db.exec('COMMIT');
-    res.json(getFullState());
+    });
+    res.json(await getFullState());
   } catch (err) {
-    db.exec('ROLLBACK');
     sendError(res, err, 'No se pudo actualizar el producto.');
   }
 });
 
-app.patch('/api/products/:id/stock', ...admin, (req, res) => {
+app.patch('/api/products/:id/stock', ...admin, async (req, res) => {
   const parsed = z.number().int().min(-1_000_000).max(1_000_000).safeParse(req.body?.delta);
   if (!parsed.success) {
     res.status(400).json({ error: 'Cantidad inválida.' });
     return;
   }
-  db.prepare('UPDATE products SET stock = MAX(0, stock + ?) WHERE id = ?').run(parsed.data, String(req.params.id));
-  res.json(getFullState());
+  await db.prepare('UPDATE products SET stock = GREATEST(0, stock + ?) WHERE id = ?').run(parsed.data, String(req.params.id));
+  res.json(await getFullState());
 });
 
-app.delete('/api/products/:id', ...admin, (req, res) => {
+app.delete('/api/products/:id', ...admin, async (req, res) => {
   try {
-    db.prepare('DELETE FROM products WHERE id = ?').run(String(req.params.id));
-    res.json(getFullState());
+    await db.prepare('DELETE FROM products WHERE id = ?').run(String(req.params.id));
+    res.json(await getFullState());
   } catch (err) {
     sendError(res, err, 'No se pudo eliminar el producto.');
   }
@@ -657,7 +682,7 @@ const ingredientSchema = z.object({
   paymentMethod: z.enum(PAYMENT_METHODS).optional().default('Efectivo'),
 });
 
-app.post('/api/ingredients', ...admin, (req, res) => {
+app.post('/api/ingredients', ...admin, async (req, res) => {
   const parsed = ingredientSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: firstIssue(parsed.error, 'Datos de insumo inválidos.') });
@@ -667,41 +692,40 @@ app.post('/api/ingredients', ...admin, (req, res) => {
   const today = getTodayISO();
   const id = newId('ing');
 
-  db.exec('BEGIN');
   try {
-    db.prepare(`
-      INSERT INTO ingredients (id, name, category, unit, stock, min_stock, unit_cost, supplier, last_updated)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, ing.name, ing.category, ing.unit, ing.stock, ing.minStock, ing.unitCost, ing.supplier, today);
+    await db.transaction(async () => {
+      await db.prepare(`
+        INSERT INTO ingredients (id, name, category, unit, stock, min_stock, unit_cost, supplier, last_updated)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(id, ing.name, ing.category, ing.unit, ing.stock, ing.minStock, ing.unitCost, ing.supplier, today);
 
-    if (ing.stock > 0) {
-      db.prepare(`
-        INSERT INTO ingredient_purchases (id, ingredient_id, date, quantity, unit_cost, total_cost, supplier, notes)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        newId('pur'),
-        id,
-        today,
-        ing.stock,
-        ing.unitCost,
-        Math.round(ing.stock * ing.unitCost),
-        ing.supplier,
-        'Inventario inicial registrado'
-      );
+      if (ing.stock > 0) {
+        await db.prepare(`
+          INSERT INTO ingredient_purchases (id, ingredient_id, date, quantity, unit_cost, total_cost, supplier, notes)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          newId('pur'),
+          id,
+          today,
+          ing.stock,
+          ing.unitCost,
+          Math.round(ing.stock * ing.unitCost),
+          ing.supplier,
+          'Inventario inicial registrado'
+        );
 
-      const paidTotal = Math.round(ing.stock * ing.unitCost);
-      if (ing.recordInCash && paidTotal > 0) {
-        db.prepare(`
-          INSERT INTO cash_transactions
-          (id, date, time, type, category, description, amount, payment_method, related_order_id, related_customer_id, related_credit_id)
-          VALUES (?, ?, ?, 'expense', 'Compra Insumos', ?, ?, ?, NULL, NULL, NULL)
-        `).run(newId('tx'), today, getCurrentTime(), `Compra ${ing.stock} ${ing.unit} ${ing.name}`, paidTotal, ing.paymentMethod);
+        const paidTotal = Math.round(ing.stock * ing.unitCost);
+        if (ing.recordInCash && paidTotal > 0) {
+          await db.prepare(`
+            INSERT INTO cash_transactions
+            (id, date, time, type, category, description, amount, payment_method, related_order_id, related_customer_id, related_credit_id)
+            VALUES (?, ?, ?, 'expense', 'Compra Insumos', ?, ?, ?, NULL, NULL, NULL)
+          `).run(newId('tx'), today, getCurrentTime(), `Compra ${ing.stock} ${ing.unit} ${ing.name}`, paidTotal, ing.paymentMethod);
+        }
       }
-    }
-    db.exec('COMMIT');
-    res.status(201).json(getFullState());
+    });
+    res.status(201).json(await getFullState());
   } catch (err) {
-    db.exec('ROLLBACK');
     sendError(res, err, 'Error creando insumo.');
   }
 });
@@ -715,14 +739,14 @@ const purchaseSchema = z.object({
   paymentMethod: z.enum(PAYMENT_METHODS).default('Transferencia'),
 });
 
-app.post('/api/ingredients/:id/purchases', ...admin, (req, res) => {
+app.post('/api/ingredients/:id/purchases', ...admin, async (req, res) => {
   const parsed = purchaseSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Datos de compra inválidos.' });
     return;
   }
   const id = String(req.params.id);
-  const target = getIngredients().find((i) => i.id === id);
+  const target = (await getIngredients()).find((i) => i.id === id);
   if (!target) {
     res.status(404).json({ error: 'Insumo no encontrado.' });
     return;
@@ -734,37 +758,36 @@ app.post('/api/ingredients/:id/purchases', ...admin, (req, res) => {
   const finalSupplier = supplier || target.supplier;
   const totalCost = Math.round(quantity * unitCost);
 
-  db.exec('BEGIN');
   try {
-    db.prepare(`
-      UPDATE ingredients
-      SET stock = ROUND(stock + ?, 3), unit_cost = ?, supplier = ?, last_updated = ?
-      WHERE id = ?
-    `).run(quantity, unitCost, finalSupplier, today, id);
+    await db.transaction(async () => {
+      await db.prepare(`
+        UPDATE ingredients
+        SET stock = ROUND((stock + ?)::numeric, 3), unit_cost = ?, supplier = ?, last_updated = ?
+        WHERE id = ?
+      `).run(quantity, unitCost, finalSupplier, today, id);
 
-    db.prepare(`
-      INSERT INTO ingredient_purchases (id, ingredient_id, date, quantity, unit_cost, total_cost, supplier, notes)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(newId('pur'), id, today, quantity, unitCost, totalCost, finalSupplier, notes || null);
+      await db.prepare(`
+        INSERT INTO ingredient_purchases (id, ingredient_id, date, quantity, unit_cost, total_cost, supplier, notes)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(newId('pur'), id, today, quantity, unitCost, totalCost, finalSupplier, notes || null);
 
-    if (recordInCash) {
-      db.prepare(`
-        INSERT INTO cash_transactions
-        (id, date, time, type, category, description, amount, payment_method, related_order_id, related_customer_id, related_credit_id)
-        VALUES (?, ?, ?, 'expense', 'Compra Insumos', ?, ?, ?, NULL, NULL, NULL)
-      `).run(
-        newId('tx'),
-        today,
-        time,
-        `Compra ${quantity} ${target.unit} ${target.name} (${finalSupplier})`,
-        totalCost,
-        paymentMethod
-      );
-    }
-    db.exec('COMMIT');
-    res.status(201).json(getFullState());
+      if (recordInCash) {
+        await db.prepare(`
+          INSERT INTO cash_transactions
+          (id, date, time, type, category, description, amount, payment_method, related_order_id, related_customer_id, related_credit_id)
+          VALUES (?, ?, ?, 'expense', 'Compra Insumos', ?, ?, ?, NULL, NULL, NULL)
+        `).run(
+          newId('tx'),
+          today,
+          time,
+          `Compra ${quantity} ${target.unit} ${target.name} (${finalSupplier})`,
+          totalCost,
+          paymentMethod
+        );
+      }
+    });
+    res.status(201).json(await getFullState());
   } catch (err) {
-    db.exec('ROLLBACK');
     sendError(res, err, 'Error registrando compra.');
   }
 });
@@ -775,14 +798,14 @@ const usageSchema = z.object({
 });
 
 /** Descontar lo que se usó para producir */
-app.post('/api/ingredients/:id/usage', ...admin, (req, res) => {
+app.post('/api/ingredients/:id/usage', ...admin, async (req, res) => {
   const parsed = usageSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Escribe cuánto usaste.' });
     return;
   }
   const id = String(req.params.id);
-  const target = getIngredients().find((i) => i.id === id);
+  const target = (await getIngredients()).find((i) => i.id === id);
   if (!target) {
     res.status(404).json({ error: 'Insumo no encontrado.' });
     return;
@@ -793,21 +816,20 @@ app.post('/api/ingredients/:id/usage', ...admin, (req, res) => {
     return;
   }
 
-  db.exec('BEGIN');
   try {
-    const today = getTodayISO();
-    db.prepare('UPDATE ingredients SET stock = MAX(0, ROUND(stock - ?, 3)), last_updated = ? WHERE id = ?').run(quantity, today, id);
-    db.prepare('INSERT INTO ingredient_usage (id, ingredient_id, date, quantity, notes) VALUES (?, ?, ?, ?, ?)').run(
-      newId('use'),
-      id,
-      today,
-      quantity,
-      notes || null
-    );
-    db.exec('COMMIT');
-    res.status(201).json(getFullState());
+    await db.transaction(async () => {
+      const today = getTodayISO();
+      await db.prepare('UPDATE ingredients SET stock = GREATEST(0, ROUND((stock - ?)::numeric, 3)), last_updated = ? WHERE id = ?').run(quantity, today, id);
+      await db.prepare('INSERT INTO ingredient_usage (id, ingredient_id, date, quantity, notes) VALUES (?, ?, ?, ?, ?)').run(
+        newId('use'),
+        id,
+        today,
+        quantity,
+        notes || null
+      );
+    });
+    res.status(201).json(await getFullState());
   } catch (err) {
-    db.exec('ROLLBACK');
     sendError(res, err, 'No se pudo descontar el insumo.');
   }
 });
@@ -827,7 +849,7 @@ const txSchema = z.object({
   relatedCreditId: idString.optional(),
 });
 
-app.post('/api/transactions', ...admin, (req, res) => {
+app.post('/api/transactions', ...admin, async (req, res) => {
   const parsed = txSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Datos de movimiento inválidos.' });
@@ -835,7 +857,7 @@ app.post('/api/transactions', ...admin, (req, res) => {
   }
   const tx = parsed.data;
   try {
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO cash_transactions
       (id, date, time, type, category, description, amount, payment_method, related_order_id, related_customer_id, related_credit_id)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -852,15 +874,15 @@ app.post('/api/transactions', ...admin, (req, res) => {
       tx.relatedCustomerId ?? null,
       tx.relatedCreditId ?? null
     );
-    res.status(201).json(getFullState());
+    res.status(201).json(await getFullState());
   } catch (err) {
     sendError(res, err, 'No se pudo guardar el movimiento.');
   }
 });
 
-app.delete('/api/transactions/:id', ...admin, (req, res) => {
-  db.prepare('DELETE FROM cash_transactions WHERE id = ?').run(String(req.params.id));
-  res.json(getFullState());
+app.delete('/api/transactions/:id', ...admin, async (req, res) => {
+  await db.prepare('DELETE FROM cash_transactions WHERE id = ?').run(String(req.params.id));
+  res.json(await getFullState());
 });
 
 const quickSaleSchema = z.object({
@@ -871,81 +893,80 @@ const quickSaleSchema = z.object({
   paymentMethod: z.enum(PAYMENT_METHODS).default('Efectivo'),
 });
 
-app.post('/api/sales/quick', ...admin, (req, res) => {
+app.post('/api/sales/quick', ...admin, async (req, res) => {
   const parsed = quickSaleSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Datos de venta inválidos.' });
     return;
   }
   const { productId, quantity, customerId, customerName, paymentMethod } = parsed.data;
-  const prod = getProducts(false).find((p) => p.id === productId);
+  const prod = (await getProducts(false)).find((p) => p.id === productId);
   if (!prod) {
     res.status(404).json({ error: 'Producto no encontrado.' });
     return;
   }
 
   const unitPrice = getEffectivePrice(prod);
-  const { totalCost } = calculateProductCost(prod, getIngredients());
+  const { totalCost } = calculateProductCost(prod, await getIngredients());
   const total = unitPrice * quantity;
   const today = getTodayISO();
   const time = getCurrentTime();
   const orderId = newId('ord');
 
-  db.exec('BEGIN IMMEDIATE');
   try {
-    const code = getNextOrderCode();
-    db.prepare(`
-      INSERT INTO orders
-      (id, code, date, time, customer_id, customer_name, customer_phone, source, delivery_type, address, notes, total, status, paid, payment_method)
-      VALUES (?, ?, ?, ?, ?, ?, '', 'App / Directo', 'recoger', NULL, NULL, ?, 'Entregado', 1, ?)
-    `).run(orderId, code, today, time, customerId ?? null, customerName || 'Cliente Mostrador', total, paymentMethod);
+    await db.transaction(async () => {
+      const code = await getNextOrderCode();
+      await db.prepare(`
+        INSERT INTO orders
+        (id, code, date, time, customer_id, customer_name, customer_phone, source, delivery_type, address, notes, total, status, paid, payment_method)
+        VALUES (?, ?, ?, ?, ?, ?, '', 'App / Directo', 'recoger', NULL, NULL, ?, 'Entregado', 1, ?)
+      `).run(orderId, code, today, time, customerId ?? null, customerName || 'Cliente Mostrador', total, paymentMethod);
 
-    db.prepare(`
-      INSERT INTO order_items (order_id, product_id, product_name, quantity, unit_price, unit_cost)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(orderId, prod.id, prod.name, quantity, unitPrice, totalCost);
+      await db.prepare(`
+        INSERT INTO order_items (order_id, product_id, product_name, quantity, unit_price, unit_cost)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(orderId, prod.id, prod.name, quantity, unitPrice, totalCost);
 
-    db.prepare('UPDATE products SET stock = MAX(0, stock - ?) WHERE id = ?').run(quantity, prod.id);
+      await db.prepare('UPDATE products SET stock = GREATEST(0, stock - ?) WHERE id = ?').run(quantity, prod.id);
 
-    db.prepare(`
-      INSERT INTO cash_transactions
-      (id, date, time, type, category, description, amount, payment_method, related_order_id, related_customer_id, related_credit_id)
-      VALUES (?, ?, ?, 'income', 'Venta Directa', ?, ?, ?, ?, ?, NULL)
-    `).run(
-      newId('tx'),
-      today,
-      time,
-      `Venta rápida ${code} — ${quantity}x ${prod.name} (${customerName || 'Mostrador'})`,
-      total,
-      paymentMethod,
-      orderId,
-      customerId ?? null
-    );
-    db.exec('COMMIT');
-    res.status(201).json(getFullState());
+      await db.prepare(`
+        INSERT INTO cash_transactions
+        (id, date, time, type, category, description, amount, payment_method, related_order_id, related_customer_id, related_credit_id)
+        VALUES (?, ?, ?, 'income', 'Venta Directa', ?, ?, ?, ?, ?, NULL)
+      `).run(
+        newId('tx'),
+        today,
+        time,
+        `Venta rápida ${code} — ${quantity}x ${prod.name} (${customerName || 'Mostrador'})`,
+        total,
+        paymentMethod,
+        orderId,
+        customerId ?? null
+      );
+    });
+    res.status(201).json(await getFullState());
   } catch (err) {
-    db.exec('ROLLBACK');
     sendError(res, err, 'Error registrando venta rápida.');
   }
 });
 
 /* --- Orders (Admin) --- */
 
-app.post('/api/orders', ...admin, (req, res) => {
+app.post('/api/orders', ...admin, async (req, res) => {
   const parsed = createOrderSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: firstIssue(parsed.error, 'Datos de pedido inválidos.') });
     return;
   }
   try {
-    const order = createOrderInDb(parsed.data, false);
-    res.status(201).json({ order, state: getFullState() });
+    const order = await createOrderInDb(parsed.data, false);
+    res.status(201).json({ order, state: await getFullState() });
   } catch (err) {
     sendError(res, err, 'Error creando pedido.');
   }
 });
 
-app.patch('/api/orders/:id/status', ...admin, (req, res) => {
+app.patch('/api/orders/:id/status', ...admin, async (req, res) => {
   const status = z
     .enum(['Pendiente', 'En Preparación', 'En Camino', 'Entregado', 'Cancelado'])
     .safeParse(req.body?.status);
@@ -954,7 +975,7 @@ app.patch('/api/orders/:id/status', ...admin, (req, res) => {
     return;
   }
   const id = String(req.params.id);
-  const target = db.prepare('SELECT status, paid FROM orders WHERE id = ?').get(id) as
+  const target = (await db.prepare('SELECT status, paid FROM orders WHERE id = ?').get(id)) as
     | { status: string; paid: number }
     | undefined;
   if (!target) {
@@ -962,7 +983,7 @@ app.patch('/api/orders/:id/status', ...admin, (req, res) => {
     return;
   }
   if (target.status === status.data) {
-    res.json(getFullState());
+    res.json(await getFullState());
     return;
   }
   if (target.status === 'Cancelado') {
@@ -975,33 +996,32 @@ app.patch('/api/orders/:id/status', ...admin, (req, res) => {
     return;
   }
 
-  db.exec('BEGIN');
   try {
-    db.prepare('UPDATE orders SET status = ? WHERE id = ?').run(status.data, id);
-    if (status.data === 'Cancelado') {
-      // Al cancelar, los paquetes vuelven al inventario (así un pedido falso no deja el stock vacío)
-      db.prepare(`
-        UPDATE products SET stock = stock + COALESCE(
-          (SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = ? AND oi.product_id = products.id), 0)
-        WHERE id IN (SELECT product_id FROM order_items WHERE order_id = ?)
-      `).run(id, id);
-    }
-    db.exec('COMMIT');
-    res.json(getFullState());
+    await db.transaction(async () => {
+      await db.prepare('UPDATE orders SET status = ? WHERE id = ?').run(status.data, id);
+      if (status.data === 'Cancelado') {
+        // Al cancelar, los paquetes vuelven al inventario (así un pedido falso no deja el stock vacío)
+        await db.prepare(`
+          UPDATE products SET stock = stock + COALESCE(
+            (SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = ? AND oi.product_id = products.id), 0)
+          WHERE id IN (SELECT product_id FROM order_items WHERE order_id = ?)
+        `).run(id, id);
+      }
+    });
+    res.json(await getFullState());
   } catch (err) {
-    db.exec('ROLLBACK');
     sendError(res, err, 'No se pudo cambiar el estado del pedido.');
   }
 });
 
-app.post('/api/orders/:id/pay', ...admin, (req, res) => {
+app.post('/api/orders/:id/pay', ...admin, async (req, res) => {
   const pm = z.enum(PAYMENT_METHODS).safeParse(req.body?.paymentMethod);
   if (!pm.success) {
     res.status(400).json({ error: 'Medio de pago inválido.' });
     return;
   }
   const id = String(req.params.id);
-  const target = getOrders().find((o) => o.id === id);
+  const target = (await getOrders()).find((o) => o.id === id);
   if (!target) {
     res.status(404).json({ error: 'Pedido no encontrado.' });
     return;
@@ -1011,34 +1031,33 @@ app.post('/api/orders/:id/pay', ...admin, (req, res) => {
     return;
   }
   if (target.paid) {
-    res.json(getFullState());
+    res.json(await getFullState());
     return;
   }
 
-  db.exec('BEGIN');
   try {
-    const upd = db.prepare('UPDATE orders SET paid = 1, payment_method = ? WHERE id = ? AND paid = 0').run(pm.data, id);
-    if (Number(upd.changes) === 1) {
-      db.prepare(`
-        INSERT INTO cash_transactions
-        (id, date, time, type, category, description, amount, payment_method, related_order_id, related_customer_id, related_credit_id)
-        VALUES (?, ?, ?, 'income', ?, ?, ?, ?, ?, ?, NULL)
-      `).run(
-        newId('tx'),
-        getTodayISO(),
-        getCurrentTime(),
-        target.source === 'Tienda Online' ? 'Pedido Tienda' : 'Venta Directa',
-        `Pago pedido #${target.code} — ${target.customerName}`,
-        target.total,
-        pm.data,
-        target.id,
-        target.customerId ?? null
-      );
-    }
-    db.exec('COMMIT');
-    res.json(getFullState());
+    await db.transaction(async () => {
+      const upd = await db.prepare('UPDATE orders SET paid = 1, payment_method = ? WHERE id = ? AND paid = 0').run(pm.data, id);
+      if (Number(upd.changes) === 1) {
+        await db.prepare(`
+          INSERT INTO cash_transactions
+          (id, date, time, type, category, description, amount, payment_method, related_order_id, related_customer_id, related_credit_id)
+          VALUES (?, ?, ?, 'income', ?, ?, ?, ?, ?, ?, NULL)
+        `).run(
+          newId('tx'),
+          getTodayISO(),
+          getCurrentTime(),
+          target.source === 'Tienda Online' ? 'Pedido Tienda' : 'Venta Directa',
+          `Pago pedido #${target.code} — ${target.customerName}`,
+          target.total,
+          pm.data,
+          target.id,
+          target.customerId ?? null
+        );
+      }
+    });
+    res.json(await getFullState());
   } catch (err) {
-    db.exec('ROLLBACK');
     sendError(res, err, 'Error registrando cobro.');
   }
 });
@@ -1057,7 +1076,7 @@ const customerSchema = z.object({
   notes: z.string().trim().max(300).optional(),
 });
 
-app.post('/api/customers', ...admin, (req, res) => {
+app.post('/api/customers', ...admin, async (req, res) => {
   const parsed = customerSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: firstIssue(parsed.error, 'Datos de cliente inválidos.') });
@@ -1065,7 +1084,7 @@ app.post('/api/customers', ...admin, (req, res) => {
   }
   const c = parsed.data;
   try {
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO customers
       (id, name, type, contact_name, phone, address, weekly_target_packs, favorite_product_id, is_star, notes, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1082,17 +1101,17 @@ app.post('/api/customers', ...admin, (req, res) => {
       c.notes ?? null,
       getTodayISO()
     );
-    res.status(201).json(getFullState());
+    res.status(201).json(await getFullState());
   } catch (err) {
     sendError(res, err, 'No se pudo guardar el cliente.');
   }
 });
 
-app.patch('/api/customers/:id/star', ...admin, (req, res) => {
-  db.prepare('UPDATE customers SET is_star = CASE WHEN is_star = 1 THEN 0 ELSE 1 END WHERE id = ?').run(
+app.patch('/api/customers/:id/star', ...admin, async (req, res) => {
+  await db.prepare('UPDATE customers SET is_star = CASE WHEN is_star = 1 THEN 0 ELSE 1 END WHERE id = ?').run(
     String(req.params.id)
   );
-  res.json(getFullState());
+  res.json(await getFullState());
 });
 
 /* --- Credits --- */
@@ -1113,14 +1132,14 @@ const creditSchema = z
     message: 'Lo que falta por pagar no puede ser mayor que el valor del préstamo.',
   });
 
-app.post('/api/credits', ...admin, (req, res) => {
+app.post('/api/credits', ...admin, async (req, res) => {
   const parsed = creditSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: firstIssue(parsed.error, 'Datos de crédito inválidos.') });
     return;
   }
   const c = parsed.data;
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO credits
     (id, name, lender, category, initial_amount, remaining_balance, monthly_interest_rate, monthly_installment, due_day, start_date)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1136,7 +1155,7 @@ app.post('/api/credits', ...admin, (req, res) => {
     c.dueDay,
     c.startDate || getTodayISO()
   );
-  res.status(201).json(getFullState());
+  res.status(201).json(await getFullState());
 });
 
 const payCreditSchema = z.object({
@@ -1146,16 +1165,16 @@ const payCreditSchema = z.object({
   paymentMethod: z.enum(PAYMENT_METHODS).default('Transferencia'),
 });
 
-app.post('/api/credits/:id/pay', ...admin, (req, res) => {
+app.post('/api/credits/:id/pay', ...admin, async (req, res) => {
   const parsed = payCreditSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Datos de pago inválidos.' });
     return;
   }
   const id = String(req.params.id);
-  const target = db
+  const target = (await db
     .prepare('SELECT id, name, lender, remaining_balance, monthly_interest_rate FROM credits WHERE id = ?')
-    .get(id) as
+    .get(id)) as
     | { id: string; name: string; lender: string; remaining_balance: number; monthly_interest_rate: number }
     | undefined;
 
@@ -1177,27 +1196,26 @@ app.post('/api/credits/:id/pay', ...admin, (req, res) => {
   const newBalance = Math.max(0, target.remaining_balance - principalReduction);
   const today = getTodayISO();
 
-  db.exec('BEGIN');
   try {
-    db.prepare('UPDATE credits SET remaining_balance = ? WHERE id = ?').run(newBalance, id);
-    db.prepare('INSERT INTO credit_payments (id, credit_id, date, amount, type) VALUES (?, ?, ?, ?, ?)').run(
-      newId('cp'),
-      id,
-      today,
-      amount,
-      type
-    );
-    if (recordInCash) {
-      db.prepare(`
-        INSERT INTO cash_transactions
-        (id, date, time, type, category, description, amount, payment_method, related_order_id, related_customer_id, related_credit_id)
-        VALUES (?, ?, ?, 'expense', 'Pago Crédito', ?, ?, ?, NULL, NULL, ?)
-      `).run(newId('tx'), today, getCurrentTime(), `${type} — ${target.name} (${target.lender})`, amount, paymentMethod, id);
-    }
-    db.exec('COMMIT');
-    res.json(getFullState());
+    await db.transaction(async () => {
+      await db.prepare('UPDATE credits SET remaining_balance = ? WHERE id = ?').run(newBalance, id);
+      await db.prepare('INSERT INTO credit_payments (id, credit_id, date, amount, type) VALUES (?, ?, ?, ?, ?)').run(
+        newId('cp'),
+        id,
+        today,
+        amount,
+        type
+      );
+      if (recordInCash) {
+        await db.prepare(`
+          INSERT INTO cash_transactions
+          (id, date, time, type, category, description, amount, payment_method, related_order_id, related_customer_id, related_credit_id)
+          VALUES (?, ?, ?, 'expense', 'Pago Crédito', ?, ?, ?, NULL, NULL, ?)
+        `).run(newId('tx'), today, getCurrentTime(), `${type} — ${target.name} (${target.lender})`, amount, paymentMethod, id);
+      }
+    });
+    res.json(await getFullState());
   } catch (err) {
-    db.exec('ROLLBACK');
     sendError(res, err, 'Error registrando pago de crédito.');
   }
 });
@@ -1220,14 +1238,14 @@ const configSchema = z
   .partial()
   .strict();
 
-app.patch('/api/config', ...admin, (req, res) => {
+app.patch('/api/config', ...admin, async (req, res) => {
   const parsed = configSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: firstIssue(parsed.error, 'Revisa los datos del negocio.') });
     return;
   }
-  const next = { ...getConfig(), ...parsed.data };
-  db.prepare(`
+  const next = { ...(await getConfig()), ...parsed.data };
+  await db.prepare(`
     UPDATE business_config
     SET business_name = ?, system_brand = ?, whatsapp_number = ?, pickup_address = ?,
         store_slogan = ?, delivery_fee = ?, free_delivery_from = ?
@@ -1241,7 +1259,7 @@ app.patch('/api/config', ...admin, (req, res) => {
     next.deliveryFee,
     next.freeDeliveryFrom
   );
-  res.json(getFullState());
+  res.json(await getFullState());
 });
 
 const LOGO_MAX_BYTES = 700 * 1024;
@@ -1251,7 +1269,7 @@ const LOGO_SIGNATURES: Record<string, (b: Buffer) => boolean> = {
   'image/webp': (b) => b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP',
 };
 
-app.put(LOGO_PATH, ...admin, express.json({ limit: '1mb' }), (req, res) => {
+app.put(LOGO_PATH, ...admin, express.json({ limit: '1mb' }), async (req, res) => {
   const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(String(req.body?.dataUrl ?? ''));
   const data = match ? Buffer.from(match[2], 'base64') : null;
   // Se revisan los primeros bytes: no basta con que el nombre diga que es una imagen
@@ -1263,20 +1281,22 @@ app.put(LOGO_PATH, ...admin, express.json({ limit: '1mb' }), (req, res) => {
     res.status(413).json({ error: 'La foto es demasiado pesada. Elige una más pequeña.' });
     return;
   }
-  db.prepare('INSERT OR REPLACE INTO business_logo (id, mime, data, version) VALUES (1, ?, ?, ?)').run(
+  await db.prepare(
+    'INSERT INTO business_logo (id, mime, data, version) VALUES (1, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET mime = EXCLUDED.mime, data = EXCLUDED.data, version = EXCLUDED.version'
+  ).run(
     match[1],
     data,
     String(Date.now())
   );
-  res.json(getFullState());
+  res.json(await getFullState());
 });
 
-app.delete(LOGO_PATH, ...admin, (_req, res) => {
-  db.prepare('DELETE FROM business_logo WHERE id = 1').run();
-  res.json(getFullState());
+app.delete(LOGO_PATH, ...admin, async (_req, res) => {
+  await db.prepare('DELETE FROM business_logo WHERE id = 1').run();
+  res.json(await getFullState());
 });
 
-app.post('/api/roadmap/:featureId/toggle', ...admin, (req, res) => {
+app.post('/api/roadmap/:featureId/toggle', ...admin, async (req, res) => {
   const parsed = z
     .string()
     .regex(/^[A-Za-z0-9_-]{1,60}$/)
@@ -1286,13 +1306,13 @@ app.post('/api/roadmap/:featureId/toggle', ...admin, (req, res) => {
     return;
   }
   const featureId = parsed.data;
-  const exists = db.prepare('SELECT 1 FROM roadmap_votes WHERE feature_id = ?').get(featureId);
+  const exists = await db.prepare('SELECT 1 FROM roadmap_votes WHERE feature_id = ?').get(featureId);
   if (exists) {
-    db.prepare('DELETE FROM roadmap_votes WHERE feature_id = ?').run(featureId);
+    await db.prepare('DELETE FROM roadmap_votes WHERE feature_id = ?').run(featureId);
   } else {
-    db.prepare('INSERT INTO roadmap_votes (feature_id) VALUES (?)').run(featureId);
+    await db.prepare('INSERT INTO roadmap_votes (feature_id) VALUES (?)').run(featureId);
   }
-  res.json(getFullState());
+  res.json(await getFullState());
 });
 
 /* ==================== FALLBACKS & ERRORS ==================== */
@@ -1317,10 +1337,10 @@ if (fs.existsSync(distDir)) {
     })
   );
   // El sistema vive en la raíz y la tienda en /tienda/: son dos aplicaciones distintas
-  app.get(['/tienda', '/tienda/{*splat}'], (_req, res) => {
+  app.get(['/tienda', '/tienda/{*splat}'], async (_req, res) => {
     res.sendFile(path.join(distDir, 'tienda', 'index.html'));
   });
-  app.get('/{*splat}', (_req, res) => {
+  app.get('/{*splat}', async (_req, res) => {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     res.sendFile(path.join(distDir, 'index.html'));
   });
@@ -1345,7 +1365,11 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: 'Ocurrió un error inesperado. Inténtalo de nuevo.' });
 });
 
-app.listen(PORT, HOST, () => {
+app.listen(PORT, HOST, (error?: Error) => {
+  if (error) {
+    console.error('[PrimeCore API] No se pudo iniciar:', error.message);
+    process.exit(1);
+  }
   startReminders();
   startKeepAlive();
   console.log(`[PrimeCore API] Servidor listo en http://localhost:${PORT} (${IS_PRODUCTION ? 'producción' : 'desarrollo'})`);

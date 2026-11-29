@@ -3,7 +3,7 @@ import jwt from 'jsonwebtoken';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { db, DATA_DIR } from './db';
+import { db } from './db';
 
 export const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
@@ -24,7 +24,8 @@ function resolveJwtSecret(): string {
   if (IS_PRODUCTION) {
     throw new Error('[Seguridad] Falta la variable JWT_SECRET. El servidor no arranca en producción sin ella.');
   }
-  const secretFile = path.join(DATA_DIR, '.jwt-secret');
+  const dataDir = path.join(process.cwd(), 'data');
+  const secretFile = path.join(dataDir, '.jwt-secret');
   try {
     const saved = fs.readFileSync(secretFile, 'utf8').trim();
     if (saved.length >= 32) return saved;
@@ -32,6 +33,7 @@ function resolveJwtSecret(): string {
     // no existe todavía
   }
   const generated = crypto.randomBytes(48).toString('hex');
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   fs.writeFileSync(secretFile, generated, { mode: 0o600 });
   return generated;
 }
@@ -78,7 +80,7 @@ function verifyToken(token: string): TokenClaims | null {
   }
 }
 
-function authenticate(role: Role, req: Request, res: Response, next: NextFunction) {
+async function authenticate(role: Role, req: Request, res: Response, next: NextFunction) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     res.status(401).json({ error: 'Sesión requerida. Inicia sesión para continuar.' });
@@ -91,9 +93,9 @@ function authenticate(role: Role, req: Request, res: Response, next: NextFunctio
   }
 
   // El usuario debe seguir existiendo y la versión del token debe coincidir
-  const row = db
+  const row = (await db
     .prepare('SELECT id, username, full_name, role, token_version, active FROM users WHERE id = ?')
-    .get(claims.userId) as
+    .get(claims.userId)) as
     | { id: string; username: string; full_name: string; role: string; token_version: number; active: number }
     | undefined;
   if (!row || !row.active || Number(row.token_version) !== claims.tv) {

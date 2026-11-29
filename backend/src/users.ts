@@ -26,30 +26,30 @@ export function validateSuperAdminPassword(password: string, username: string): 
   return null;
 }
 
-export function findSuperAdmin() {
-  return db.prepare("SELECT id, username FROM users WHERE role = 'superadmin'").get() as
+export async function findSuperAdmin() {
+  return (await db.prepare("SELECT id, username FROM users WHERE role = 'superadmin'").get()) as
     | { id: string; username: string }
     | undefined;
 }
 
 /** Hay un único super admin. Guardarlo de nuevo reemplaza sus credenciales y cierra sus sesiones. */
-export function saveSuperAdmin(username: string, password: string) {
+export async function saveSuperAdmin(username: string, password: string) {
   const error = validateSuperAdminUsername(username) ?? validateSuperAdminPassword(password, username);
   if (error) throw new Error(error);
 
-  const clash = db
+  const clash = await db
     .prepare("SELECT 1 FROM users WHERE LOWER(username) = LOWER(?) AND role <> 'superadmin'")
     .get(username);
   if (clash) throw new Error('Ese nombre de usuario ya lo usa otra persona.');
 
   const hash = bcrypt.hashSync(password, 12);
-  const current = findSuperAdmin();
+  const current = await findSuperAdmin();
   if (current) {
-    db.prepare(
+    await db.prepare(
       'UPDATE users SET username = ?, password_hash = ?, active = 1, token_version = token_version + 1 WHERE id = ?'
     ).run(username, hash, current.id);
   } else {
-    db.prepare(
+    await db.prepare(
       `INSERT INTO users (id, username, password_hash, full_name, role, created_at)
        VALUES (?, ?, ?, 'Super administrador', 'superadmin', ?)`
     ).run(`user-${randomUUID()}`, username, hash, new Date().toISOString());

@@ -1,6 +1,6 @@
 import '../env';
 import readline from 'node:readline';
-import { initSchema } from '../db';
+import { db, initSchema } from '../db';
 import {
   SUPERADMIN_MIN_PASSWORD,
   findSuperAdmin,
@@ -29,10 +29,10 @@ async function main() {
     console.error('Ejecuta este comando en una terminal interactiva (PowerShell o la terminal de VS Code).');
     process.exit(1);
   }
-  initSchema();
+  await initSchema();
 
   console.log('\n=== Super administrador ===');
-  const current = findSuperAdmin();
+  const current = await findSuperAdmin();
   if (current) {
     console.log(`Ya existe un super admin (${current.username}). Si continúas, se reemplazan sus credenciales.`);
     if ((await ask('¿Continuar? (s/n): ')).toLowerCase() !== 's') return;
@@ -68,11 +68,11 @@ async function main() {
     console.log('  ✗ No coinciden. Inténtalo de nuevo.');
   }
 
-  saveSuperAdmin(username, password);
+  await saveSuperAdmin(username, password);
   console.log('✓ Super administrador guardado. Entra con doble clic en el logo de la pantalla de inicio de sesión.\n');
 }
 
-main().catch((err) => {
+main().then(() => db.close()).catch((err) => {
   console.error('No se pudo guardar:', err instanceof Error ? err.message : err);
   process.exit(1);
 });

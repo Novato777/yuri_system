@@ -1,6 +1,5 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import pg from 'pg';
 import {
   BusinessConfig,
   CashTransaction,
@@ -11,30 +10,76 @@ import {
   Product,
 } from './shared/types';
 
-const DB_PATH = path.resolve(process.env.DB_PATH || path.join(process.cwd(), 'data', 'primecore.db'));
-/** Carpeta privada de datos (base de datos y clave local de sesiones en desarrollo). */
-export const DATA_DIR = path.dirname(DB_PATH);
+// COUNT/SUM llegan como texto por defecto: se convierten a número
+pg.types.setTypeParser(20, Number);
+pg.types.setTypeParser(1700, Number);
 
-fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+const DATABASE_URL = process.env.DATABASE_URL?.trim();
+if (!DATABASE_URL) {
+  throw new Error('[Base de datos] Falta DATABASE_URL (la cadena de conexión de Neon). Ponla en backend/.env o en las variables del hosting.');
+}
 
-export const db = new DatabaseSync(DB_PATH);
+const pool = new pg.Pool({
+  connectionString: DATABASE_URL,
+  max: 5,
+  // Se sueltan las conexiones sin uso para que Neon pueda suspenderse y no gaste horas
+  idleTimeoutMillis: 30_000,
+  connectionTimeoutMillis: 20_000,
+});
+// Neon cierra conexiones al suspenderse: no debe tumbar el servidor
+pool.on('error', (err) => console.warn('[Base de datos] Conexión cerrada:', err.message));
 
-// Enable foreign keys and WAL mode for reliability & concurrency
-db.exec(`
-  PRAGMA journal_mode = WAL;
-  PRAGMA foreign_keys = ON;
-  PRAGMA busy_timeout = 5000;
-`);
+/** Conexión de la transacción en curso, para que todas sus consultas usen la misma */
+const current = new AsyncLocalStorage<pg.PoolClient>();
 
-export function initSchema() {
-  db.exec(`
+function query(sql: string, params: unknown[] = []) {
+  let n = 0;
+  return (current.getStore() ?? pool).query(sql.replace(/\?/g, () => `$${++n}`), params);
+}
+
+export const db = {
+  prepare(sql: string) {
+    return {
+      get: async (...params: unknown[]): Promise<unknown> => (await query(sql, params)).rows[0],
+      all: async (...params: unknown[]): Promise<unknown[]> => (await query(sql, params)).rows,
+      run: async (...params: unknown[]) => ({ changes: (await query(sql, params)).rowCount ?? 0 }),
+    };
+  },
+  /** Varias sentencias seguidas, sin parámetros */
+  async exec(sql: string) {
+    await (current.getStore() ?? pool).query(sql);
+  },
+  /** Todo o nada: si la función lanza un error, no se guarda ningún cambio */
+  async transaction<T>(fn: () => Promise<T>): Promise<T> {
+    if (current.getStore()) return fn();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await current.run(client, fn);
+      await client.query('COMMIT');
+      return result;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  },
+  close: () => pool.end(),
+};
+
+export async function initSchema() {
+  await db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
       username TEXT UNIQUE NOT NULL,
       password_hash TEXT NOT NULL,
       full_name TEXT NOT NULL,
       role TEXT NOT NULL DEFAULT 'admin',
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      token_version INTEGER NOT NULL DEFAULT 0,
+      must_change_password INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1
     );
 
     CREATE TABLE IF NOT EXISTS business_config (
@@ -44,39 +89,42 @@ export function initSchema() {
       whatsapp_number TEXT NOT NULL,
       pickup_address TEXT NOT NULL,
       store_slogan TEXT NOT NULL,
-      delivery_fee INTEGER NOT NULL,
-      free_delivery_from INTEGER NOT NULL
+      delivery_fee DOUBLE PRECISION NOT NULL,
+      free_delivery_from DOUBLE PRECISION NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS ingredients (
+      seq BIGSERIAL,
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       category TEXT NOT NULL,
       unit TEXT NOT NULL,
-      stock REAL NOT NULL DEFAULT 0,
-      min_stock REAL NOT NULL DEFAULT 0,
-      unit_cost REAL NOT NULL DEFAULT 0,
+      stock DOUBLE PRECISION NOT NULL DEFAULT 0,
+      min_stock DOUBLE PRECISION NOT NULL DEFAULT 0,
+      unit_cost DOUBLE PRECISION NOT NULL DEFAULT 0,
       supplier TEXT NOT NULL DEFAULT '',
       last_updated TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS ingredient_purchases (
+      seq BIGSERIAL,
       id TEXT PRIMARY KEY,
       ingredient_id TEXT NOT NULL,
       date TEXT NOT NULL,
-      quantity REAL NOT NULL,
-      unit_cost REAL NOT NULL,
-      total_cost REAL NOT NULL,
+      quantity DOUBLE PRECISION NOT NULL,
+      unit_cost DOUBLE PRECISION NOT NULL,
+      total_cost DOUBLE PRECISION NOT NULL,
       supplier TEXT NOT NULL,
       notes TEXT,
       FOREIGN KEY (ingredient_id) REFERENCES ingredients(id) ON DELETE CASCADE
     );
 
     CREATE TABLE IF NOT EXISTS ingredient_usage (
+      seq BIGSERIAL,
       id TEXT PRIMARY KEY,
       ingredient_id TEXT NOT NULL,
       date TEXT NOT NULL,
-      quantity REAL NOT NULL,
+      quantity DOUBLE PRECISION NOT NULL,
       notes TEXT,
       FOREIGN KEY (ingredient_id) REFERENCES ingredients(id) ON DELETE CASCADE
     );
@@ -84,11 +132,12 @@ export function initSchema() {
     CREATE TABLE IF NOT EXISTS business_logo (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       mime TEXT NOT NULL,
-      data BLOB NOT NULL,
+      data BYTEA NOT NULL,
       version TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS products (
+      seq BIGSERIAL,
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       short_desc TEXT NOT NULL DEFAULT '',
@@ -97,25 +146,26 @@ export function initSchema() {
       units_per_pack INTEGER NOT NULL DEFAULT 10,
       stock INTEGER NOT NULL DEFAULT 0,
       min_stock INTEGER NOT NULL DEFAULT 0,
-      price REAL NOT NULL DEFAULT 0,
-      offer_price REAL,
+      price DOUBLE PRECISION NOT NULL DEFAULT 0,
+      offer_price DOUBLE PRECISION,
       is_offer INTEGER NOT NULL DEFAULT 0,
       offer_label TEXT,
       show_in_store INTEGER NOT NULL DEFAULT 1,
       image TEXT NOT NULL DEFAULT '/images/carne-clasica.jpg',
-      extra_production_cost REAL NOT NULL DEFAULT 0
+      extra_production_cost DOUBLE PRECISION NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS product_recipes (
       product_id TEXT NOT NULL,
       ingredient_id TEXT NOT NULL,
-      quantity REAL NOT NULL,
+      quantity DOUBLE PRECISION NOT NULL,
       PRIMARY KEY (product_id, ingredient_id),
       FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
       FOREIGN KEY (ingredient_id) REFERENCES ingredients(id) ON DELETE CASCADE
     );
 
     CREATE TABLE IF NOT EXISTS customers (
+      seq BIGSERIAL,
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       type TEXT NOT NULL,
@@ -130,6 +180,7 @@ export function initSchema() {
     );
 
     CREATE TABLE IF NOT EXISTS orders (
+      seq BIGSERIAL,
       id TEXT PRIMARY KEY,
       code TEXT UNIQUE NOT NULL,
       date TEXT NOT NULL,
@@ -141,31 +192,32 @@ export function initSchema() {
       delivery_type TEXT NOT NULL,
       address TEXT,
       notes TEXT,
-      total REAL NOT NULL,
+      total DOUBLE PRECISION NOT NULL,
       status TEXT NOT NULL,
       paid INTEGER NOT NULL DEFAULT 0,
       payment_method TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS order_items (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       order_id TEXT NOT NULL,
       product_id TEXT NOT NULL,
       product_name TEXT NOT NULL,
       quantity INTEGER NOT NULL,
-      unit_price REAL NOT NULL,
-      unit_cost REAL NOT NULL,
+      unit_price DOUBLE PRECISION NOT NULL,
+      unit_cost DOUBLE PRECISION NOT NULL,
       FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
     );
 
     CREATE TABLE IF NOT EXISTS cash_transactions (
+      seq BIGSERIAL,
       id TEXT PRIMARY KEY,
       date TEXT NOT NULL,
       time TEXT NOT NULL,
       type TEXT NOT NULL,
       category TEXT NOT NULL,
       description TEXT NOT NULL,
-      amount REAL NOT NULL,
+      amount DOUBLE PRECISION NOT NULL,
       payment_method TEXT NOT NULL,
       related_order_id TEXT,
       related_customer_id TEXT,
@@ -173,23 +225,25 @@ export function initSchema() {
     );
 
     CREATE TABLE IF NOT EXISTS credits (
+      seq BIGSERIAL,
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       lender TEXT NOT NULL,
       category TEXT NOT NULL,
-      initial_amount REAL NOT NULL,
-      remaining_balance REAL NOT NULL,
-      monthly_interest_rate REAL NOT NULL,
-      monthly_installment REAL NOT NULL,
+      initial_amount DOUBLE PRECISION NOT NULL,
+      remaining_balance DOUBLE PRECISION NOT NULL,
+      monthly_interest_rate DOUBLE PRECISION NOT NULL,
+      monthly_installment DOUBLE PRECISION NOT NULL,
       due_day INTEGER NOT NULL,
       start_date TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS credit_payments (
+      seq BIGSERIAL,
       id TEXT PRIMARY KEY,
       credit_id TEXT NOT NULL,
       date TEXT NOT NULL,
-      amount REAL NOT NULL,
+      amount DOUBLE PRECISION NOT NULL,
       type TEXT NOT NULL,
       FOREIGN KEY (credit_id) REFERENCES credits(id) ON DELETE CASCADE
     );
@@ -199,31 +253,21 @@ export function initSchema() {
     );
   `);
 
-  // Migraciones seguras (bases creadas con versiones anteriores)
-  addColumnIfMissing('users', 'token_version', 'INTEGER NOT NULL DEFAULT 0');
-  addColumnIfMissing('users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0');
-  addColumnIfMissing('users', 'active', 'INTEGER NOT NULL DEFAULT 1');
-}
-
-function addColumnIfMissing(table: string, column: string, definition: string) {
-  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
-  if (!cols.some((c) => c.name === column)) {
-    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
-  }
 }
 
 /** Crea la configuración vacía del negocio (se completa en "Datos de mi negocio"). No carga datos de ejemplo. */
-export function ensureConfig() {
-  db.prepare(
-    `INSERT OR IGNORE INTO business_config
+export async function ensureConfig() {
+  await db.prepare(
+    `INSERT INTO business_config
      (id, business_name, system_brand, whatsapp_number, pickup_address, store_slogan, delivery_fee, free_delivery_from)
-     VALUES (1, 'Mi negocio', 'Mi Fábrica', '', '', '', 0, 0)`
+     VALUES (1, 'Mi negocio', 'Mi Fábrica', '', '', '', 0, 0)
+     ON CONFLICT (id) DO NOTHING`
   ).run();
 }
 
-export function getConfig(): BusinessConfig {
-  const row = db.prepare('SELECT * FROM business_config WHERE id = 1').get() as Record<string, unknown>;
-  const logo = db.prepare('SELECT version FROM business_logo WHERE id = 1').get() as { version: string } | undefined;
+export async function getConfig(): Promise<BusinessConfig> {
+  const row = (await db.prepare('SELECT * FROM business_config WHERE id = 1').get()) as Record<string, unknown>;
+  const logo = (await db.prepare('SELECT version FROM business_logo WHERE id = 1').get()) as { version: string } | undefined;
   return {
     logoVersion: logo?.version ?? '',
     businessName: String(row.business_name),
@@ -236,15 +280,15 @@ export function getConfig(): BusinessConfig {
   };
 }
 
-export function getIngredients(): Ingredient[] {
-  const rows = db.prepare('SELECT * FROM ingredients ORDER BY rowid DESC').all() as Record<string, unknown>[];
-  const purRows = db
-    .prepare('SELECT * FROM ingredient_purchases ORDER BY date DESC, rowid DESC')
-    .all() as Record<string, unknown>[];
+export async function getIngredients(): Promise<Ingredient[]> {
+  const rows = (await db.prepare('SELECT * FROM ingredients ORDER BY seq DESC').all()) as Record<string, unknown>[];
+  const purRows = (await db
+    .prepare('SELECT * FROM ingredient_purchases ORDER BY date DESC, seq DESC')
+    .all()) as Record<string, unknown>[];
 
-  const useRows = db
-    .prepare('SELECT * FROM ingredient_usage ORDER BY date DESC, rowid DESC')
-    .all() as Record<string, unknown>[];
+  const useRows = (await db
+    .prepare('SELECT * FROM ingredient_usage ORDER BY date DESC, seq DESC')
+    .all()) as Record<string, unknown>[];
 
   return rows.map((r) => ({
     id: String(r.id),
@@ -278,14 +322,14 @@ export function getIngredients(): Ingredient[] {
   }));
 }
 
-export function getProducts(publicOnly = false): Product[] {
+export async function getProducts(publicOnly = false): Promise<Product[]> {
   const sql = publicOnly
-    ? 'SELECT * FROM products WHERE show_in_store = 1 AND stock > 0 ORDER BY rowid ASC'
-    : 'SELECT * FROM products ORDER BY rowid DESC';
-  const rows = db.prepare(sql).all() as Record<string, unknown>[];
+    ? 'SELECT * FROM products WHERE show_in_store = 1 AND stock > 0 ORDER BY seq ASC'
+    : 'SELECT * FROM products ORDER BY seq DESC';
+  const rows = (await db.prepare(sql).all()) as Record<string, unknown>[];
   const recRows = publicOnly
     ? []
-    : (db.prepare('SELECT * FROM product_recipes').all() as Record<string, unknown>[]);
+    : ((await db.prepare('SELECT * FROM product_recipes').all()) as Record<string, unknown>[]);
 
   return rows.map((r) => ({
     id: String(r.id),
@@ -315,8 +359,8 @@ export function getProducts(publicOnly = false): Product[] {
 }
 
 /** Lo único que un visitante de la tienda puede ver: nada de costos, recetas ni datos internos */
-export function getPublicConfig() {
-  const c = getConfig();
+export async function getPublicConfig() {
+  const c = await getConfig();
   return {
     businessName: c.businessName,
     whatsappNumber: c.whatsappNumber,
@@ -328,8 +372,8 @@ export function getPublicConfig() {
   };
 }
 
-export function getPublicProducts() {
-  return getProducts(true).map((p) => ({
+export async function getPublicProducts() {
+  return (await getProducts(true)).map((p) => ({
     id: p.id,
     name: p.name,
     shortDesc: p.shortDesc,
@@ -344,8 +388,8 @@ export function getPublicProducts() {
   }));
 }
 
-export function getCustomers(): Customer[] {
-  const rows = db.prepare('SELECT * FROM customers ORDER BY rowid DESC').all() as Record<string, unknown>[];
+export async function getCustomers(): Promise<Customer[]> {
+  const rows = (await db.prepare('SELECT * FROM customers ORDER BY seq DESC').all()) as Record<string, unknown>[];
   return rows.map((r) => ({
     id: String(r.id),
     name: String(r.name),
@@ -361,12 +405,9 @@ export function getCustomers(): Customer[] {
   }));
 }
 
-export function getOrders(): Order[] {
-  const rows = db.prepare('SELECT * FROM orders ORDER BY date DESC, time DESC, rowid DESC').all() as Record<
-    string,
-    unknown
-  >[];
-  const itemRows = db.prepare('SELECT * FROM order_items').all() as Record<string, unknown>[];
+export async function getOrders(): Promise<Order[]> {
+  const rows = (await db.prepare('SELECT * FROM orders ORDER BY date DESC, time DESC, seq DESC').all()) as Record<string, unknown>[];
+  const itemRows = (await db.prepare('SELECT * FROM order_items ORDER BY id').all()) as Record<string, unknown>[];
 
   return rows.map((r) => ({
     id: String(r.id),
@@ -396,10 +437,10 @@ export function getOrders(): Order[] {
   }));
 }
 
-export function getTransactions(): CashTransaction[] {
-  const rows = db
-    .prepare('SELECT * FROM cash_transactions ORDER BY date DESC, time DESC, rowid DESC')
-    .all() as Record<string, unknown>[];
+export async function getTransactions(): Promise<CashTransaction[]> {
+  const rows = (await db
+    .prepare('SELECT * FROM cash_transactions ORDER BY date DESC, time DESC, seq DESC')
+    .all()) as Record<string, unknown>[];
   return rows.map((r) => ({
     id: String(r.id),
     date: String(r.date),
@@ -415,11 +456,11 @@ export function getTransactions(): CashTransaction[] {
   }));
 }
 
-export function getCredits(): Credit[] {
-  const rows = db.prepare('SELECT * FROM credits ORDER BY rowid DESC').all() as Record<string, unknown>[];
-  const payRows = db
-    .prepare('SELECT * FROM credit_payments ORDER BY date DESC, rowid DESC')
-    .all() as Record<string, unknown>[];
+export async function getCredits(): Promise<Credit[]> {
+  const rows = (await db.prepare('SELECT * FROM credits ORDER BY seq DESC').all()) as Record<string, unknown>[];
+  const payRows = (await db
+    .prepare('SELECT * FROM credit_payments ORDER BY date DESC, seq DESC')
+    .all()) as Record<string, unknown>[];
 
   return rows.map((r) => ({
     id: String(r.id),
@@ -443,29 +484,31 @@ export function getCredits(): Credit[] {
   }));
 }
 
-export function getRoadmapVotes(): string[] {
-  const rows = db.prepare('SELECT feature_id FROM roadmap_votes').all() as { feature_id: string }[];
+export async function getRoadmapVotes(): Promise<string[]> {
+  const rows = (await db.prepare('SELECT feature_id FROM roadmap_votes').all()) as { feature_id: string }[];
   return rows.map((r) => r.feature_id);
 }
 
-export function getFullState() {
-  return {
-    config: getConfig(),
-    ingredients: getIngredients(),
-    products: getProducts(false),
-    transactions: getTransactions(),
-    orders: getOrders(),
-    customers: getCustomers(),
-    credits: getCredits(),
-    roadmapVotes: getRoadmapVotes(),
-  };
+export async function getFullState() {
+  // En paralelo: cada consulta viaja por la red hasta la base de datos
+  const [config, ingredients, products, transactions, orders, customers, credits, roadmapVotes] = await Promise.all([
+    getConfig(),
+    getIngredients(),
+    getProducts(false),
+    getTransactions(),
+    getOrders(),
+    getCustomers(),
+    getCredits(),
+    getRoadmapVotes(),
+  ]);
+  return { config, ingredients, products, transactions, orders, customers, credits, roadmapVotes };
 }
 
-export function getNextOrderCode(): string {
+export async function getNextOrderCode(): Promise<string> {
   // Usa el número más alto existente (no el conteo), así borrar pedidos nunca repite códigos
-  const row = db
-    .prepare("SELECT MAX(CAST(SUBSTR(code, 5) AS INTEGER)) AS maxNum FROM orders WHERE code LIKE 'PED-%'")
-    .get() as { maxNum: number | null };
-  const num = Math.max(1001, Number(row.maxNum || 0) + 1);
+  const row = (await db
+    .prepare("SELECT MAX(CAST(SUBSTR(code, 5) AS INTEGER)) AS max_num FROM orders WHERE code LIKE 'PED-%'")
+    .get()) as { max_num: number | null };
+  const num = Math.max(1001, Number(row.max_num || 0) + 1);
   return `PED-${num}`;
 }

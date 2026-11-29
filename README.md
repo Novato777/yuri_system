@@ -1,12 +1,12 @@
 # PrimeCore — Sistema Integral de Gestión Cárnica, Finanzas y Tienda Online
 
-**PrimeCore** es una aplicación web **Full-Stack** (Frontend React + Backend API REST + SQLite + autenticación JWT) para fábricas de carnes de hamburguesa. Reemplaza el control en papel con control real del negocio: costos de producción por receta, caja, pedidos, clientes estrella, finanzas, créditos, pronóstico y una **Tienda Online pública** que registra pedidos y los envía por WhatsApp.
+**PrimeCore** es una aplicación web **Full-Stack** (Frontend React + Backend API REST + PostgreSQL + autenticación JWT) para fábricas de carnes de hamburguesa. Reemplaza el control en papel con control real del negocio: costos de producción por receta, caja, pedidos, clientes estrella, finanzas, créditos, pronóstico y una **Tienda Online pública** que registra pedidos y los envía por WhatsApp.
 
 El proyecto está dividido en **dos aplicaciones independientes**, cada una con su propio `package.json`, para desplegarlas por separado.
 
 ```text
 Sistema_Yuri/
-├── backend/        # API REST Express + SQLite + JWT   (despliegue independiente)
+├── backend/        # API REST Express + PostgreSQL + JWT (despliegue independiente)
 ├── frontend/       # App React + Vite + Tailwind        (despliegue independiente)
 ├── package.json    # Scripts de conveniencia para desarrollo local (dev / build / start)
 ├── InformacionSYS.txt
@@ -50,7 +50,7 @@ El sistema administrativo vive en la raíz **`/`** (abre el login). La tienda no
 - **Validación:** todos los datos de entrada pasan por Zod (montos, fechas, categorías, teléfonos, imágenes, configuración).
 - **Navegador:** cabeceras Helmet con Content-Security-Policy estricta, `frame-ancestors 'none'` y CORS cerrado por defecto.
 - **Errores:** nunca se envían detalles internos al navegador.
-- **Datos:** la base SQLite y la clave local viven en `backend/data/`, excluida de git. Haz copias de seguridad de esa carpeta.
+- **Datos:** viven en PostgreSQL (Neon). La cadena de conexión va en `DATABASE_URL` y nunca se sube a git.
 
 ---
 
@@ -60,8 +60,8 @@ El sistema administrativo vive en la raíz **`/`** (abre el login). La tienda no
 backend/
 ├── package.json
 ├── tsconfig.json
-├── .env.example              # PORT, JWT_SECRET, DB_PATH, CORS_ORIGIN, TRUST_PROXY
-├── data/                     # Base SQLite (primecore.db, ignorada en Git)
+├── .env.example              # PORT, DATABASE_URL, JWT_SECRET, CORS_ORIGIN, TRUST_PROXY
+├── data/                     # Clave local de sesiones en desarrollo (ignorada en Git)
 └── src/
     ├── index.ts              # Rutas API públicas y protegidas
     ├── db.ts                 # Esquema y consultas
@@ -93,7 +93,7 @@ frontend/
 
 ## Desarrollo local
 
-Requisitos: **Node.js 22.5+** (incluye `node:sqlite`).
+Requisitos: **Node.js 22+** y una base **PostgreSQL** (por ejemplo Neon). Antes de arrancar, copia `backend/.env.example` como `backend/.env` y completa `DATABASE_URL`.
 
 ```bash
 git clone https://github.com/Novato777/yuri_system.git
@@ -139,44 +139,4 @@ npm run demo -- --borrar  # quita solo los de ejemplo, antes de empezar a usarlo
 
 ## Despliegue
 
-### Opción A — Separado (recomendado)
-
-**Backend** (Render, Railway, Fly.io, VPS...), carpeta raíz `backend/`:
-
-```bash
-npm install
-npm start
-```
-
-Variables (ver `backend/.env.example`):
-
-| Variable | ¿Obligatoria? | Para qué |
-|---|---|---|
-| `JWT_SECRET` | **Sí** (el servidor no arranca sin ella) | Clave aleatoria de 32+ caracteres para firmar sesiones |
-| `DB_PATH` | Recomendada | Ruta en un **volumen persistente** con copias de seguridad |
-| `CORS_ORIGIN` | Solo si el frontend está en otro dominio | Ej. `https://tutienda.com` (nunca `*`) |
-| `TRUST_PROXY` | Si hay proxy/hosting delante | `1` para que el límite de intentos funcione por cliente |
-
-`npm start` arranca en **modo producción** (exige `JWT_SECRET`). Usa siempre **HTTPS** en el dominio público.
-
-**Frontend** (Vercel, Netlify, Cloudflare Pages...), carpeta raíz `frontend/`:
-
-```bash
-npm install
-npm run build        # genera frontend/dist
-```
-
-Variable de build: `VITE_API_URL=https://api.tudominio.com` (URL del backend, sin `/` final). Configura las redirecciones: `/tienda/*` → `/tienda/index.html` y el resto → `/index.html`. No guardes en caché los archivos `.html`.
-
-### Opción B — Un solo servidor
-
-```bash
-npm run build        # compila el frontend
-npm start            # el backend sirve la API y frontend/dist
-```
-
-En el servidor, crea el super administrador una vez con `npm run superadmin` (con el mismo `DB_PATH` que usa la aplicación).
-
-Usa `FRONTEND_DIST` si la carpeta compilada está en otra ruta.
-
-> **Si despliegas el frontend por separado** (Opción A), configura en ese hosting las mismas cabeceras de seguridad (CSP, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`), porque en ese caso no las envía el backend.
+Vercel (pantallas) + Render (API) + Neon (base de datos). Guía paso a paso en [DESPLIEGUE.md](DESPLIEGUE.md).
