@@ -1,0 +1,324 @@
+/* Presentación: toma los colores de la imagen del panel (azul noche y azul señal). */
+.landing {
+  --night: #000a1f;
+  --signal: #1463e6;
+  --glow: #4d9bff;
+  --mist: #a9b9de;
+  --paper: #f5f7fc;
+  --ink: #081230;
+  --slate: #4a5676;
+  --rule: #d9dfee;
+
+  min-height: 100dvh;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: 'Instrument Sans', var(--font-sans);
+}
+
+.landing h1,
+.landing h2,
+.landing h3 {
+  font-family: inherit;
+  text-wrap: balance;
+}
+
+.landing :focus-visible {
+  outline: 2px solid var(--glow);
+  outline-offset: 3px;
+}
+
+.landing-wrap {
+  width: min(100% - 2.5rem, 72rem);
+  margin-inline: auto;
+}
+
+/* ---------- Portada ---------- */
+.landing-night {
+  background: var(--night);
+  color: #fff;
+  overflow: hidden;
+}
+
+.landing-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 5rem;
+}
+
+.landing-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  font-size: 1.0625rem;
+  font-weight: 600;
+}
+
+.landing-brand img {
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 0.5rem;
+  background: #fff;
+  object-fit: contain;
+}
+
+.landing-brand svg {
+  color: var(--glow);
+}
+
+.landing-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: 0 1.4rem;
+  border-radius: 0.5rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 0.2s, border-color 0.2s;
+}
+
+.landing-btn-solid {
+  background: var(--signal);
+  color: #fff;
+}
+.landing-btn-solid:hover {
+  background: #0d52c6;
+}
+
+.landing-btn-line {
+  border: 1px solid rgb(255 255 255 / 0.24);
+  color: #fff;
+}
+.landing-btn-line:hover {
+  border-color: rgb(255 255 255 / 0.6);
+}
+
+.landing-hero {
+  display: grid;
+  gap: 1.5rem;
+  padding-block: 2.5rem 1rem;
+}
+
+.landing-hero h1 {
+  max-width: 17ch;
+  font-size: clamp(2.5rem, 6.4vw, 4.75rem);
+  font-weight: 500;
+  line-height: 1.02;
+  letter-spacing: -0.04em;
+}
+
+.landing-lead {
+  max-width: 26rem;
+  color: var(--mist);
+  font-size: 1.0625rem;
+  line-height: 1.6;
+}
+
+.landing-lead .landing-btn {
+  margin-top: 1.5rem;
+}
+
+/* La imagen se funde con el fondo para que no se vea como un recuadro pegado */
+.landing-shot {
+  width: min(100%, 90rem);
+  margin-inline: auto;
+}
+
+.landing-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 7%, #000 93%, transparent), linear-gradient(to bottom, transparent, #000 14%, #000 86%, transparent);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(to right, transparent, #000 7%, #000 93%, transparent), linear-gradient(to bottom, transparent, #000 14%, #000 86%, transparent);
+  mask-composite: intersect;
+  animation: landingReveal 1.1s ease-out both;
+}
+
+@keyframes landingReveal {
+  from {
+    opacity: 0;
+    transform: scale(1.025);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.landing-note {
+  padding-bottom: 1.5rem;
+  color: #7f8db3;
+  font-size: 0.8125rem;
+  text-align: center;
+}
+
+/* ---------- Módulos ---------- */
+.landing-section {
+  padding-block: clamp(4rem, 9vw, 7.5rem);
+}
+
+.landing h2 {
+  font-size: clamp(1.875rem, 3.6vw, 2.75rem);
+  font-weight: 500;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+}
+
+.landing h3 {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.landing p.landing-text {
+  margin-top: 0.4rem;
+  color: var(--slate);
+  font-size: 0.9375rem;
+  line-height: 1.6;
+}
+
+.landing-areas {
+  margin-top: 3rem;
+}
+
+.landing-area {
+  display: grid;
+  gap: 1.5rem;
+  padding-block: 2.25rem;
+  border-top: 1px solid var(--rule);
+}
+
+.landing-area-name {
+  color: var(--signal);
+  font-size: 1.5rem;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+.landing-area ul {
+  display: grid;
+  gap: 1.75rem;
+}
+
+/* ---------- Recorrido de un pedido: la línea de la imagen une los pasos ---------- */
+.landing-flow {
+  background: #fff;
+}
+
+.landing-steps {
+  display: grid;
+  margin-top: 3rem;
+}
+
+.landing-steps li {
+  position: relative;
+  padding: 0 0 2rem 2rem;
+}
+
+.landing-steps li::before {
+  content: '';
+  position: absolute;
+  top: 0.4rem;
+  left: 0;
+  width: 0.6875rem;
+  height: 0.6875rem;
+  border-radius: 50%;
+  background: var(--signal);
+  box-shadow: 0 0 0 5px rgb(20 99 230 / 0.14);
+}
+
+.landing-steps li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  top: 1.35rem;
+  bottom: -0.1rem;
+  left: 0.3125rem;
+  width: 1px;
+  background: linear-gradient(var(--signal), var(--rule));
+}
+
+/* ---------- Cierre ---------- */
+.landing-spaces {
+  display: grid;
+  gap: 2rem;
+  margin-top: 3rem;
+}
+
+.landing-spaces > div {
+  padding-top: 1.5rem;
+  border-top: 2px solid rgb(255 255 255 / 0.16);
+}
+
+.landing-spaces > div:last-child {
+  border-color: var(--glow);
+}
+
+.landing-spaces p {
+  max-width: 28rem;
+  margin-top: 0.4rem;
+  color: var(--mist);
+  line-height: 1.6;
+}
+
+.landing-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: 2rem max(2rem, env(safe-area-inset-bottom));
+  margin-top: 4rem;
+  border-top: 1px solid rgb(255 255 255 / 0.1);
+  color: #7f8db3;
+  font-size: 0.875rem;
+}
+
+@media (min-width: 48rem) {
+  .landing-hero {
+    grid-template-columns: 1fr auto;
+    align-items: end;
+    gap: 3rem;
+    padding-top: 4rem;
+  }
+  .landing-lead {
+    max-width: 22rem;
+  }
+  .landing-area {
+    grid-template-columns: 12rem 1fr;
+  }
+  .landing-area ul {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .landing-spaces {
+    grid-template-columns: 1fr 1fr;
+    gap: 3rem;
+  }
+  .landing-steps {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .landing-steps li {
+    padding: 2.25rem 1.5rem 0 0;
+  }
+  .landing-steps li::before {
+    top: 0;
+  }
+  .landing-steps li:not(:last-child)::after {
+    top: 0.3125rem;
+    bottom: auto;
+    left: 1.25rem;
+    right: 0.5rem;
+    width: auto;
+    height: 1px;
+    background: linear-gradient(90deg, var(--signal), var(--rule));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-shot img {
+    animation: none;
+  }
+}
