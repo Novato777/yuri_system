@@ -55,3 +55,28 @@ export async function saveSuperAdmin(username: string, password: string) {
     ).run(`user-${randomUUID()}`, username, hash, new Date().toISOString());
   }
 }
+
+/**
+ * Super admin definido en las variables del hosting (SUPERADMIN_USERNAME y SUPERADMIN_PASSWORD).
+ * Solo se escribe si cambió: reiniciar el servidor no cierra sesiones.
+ */
+export async function ensureSuperAdminFromEnv() {
+  const username = process.env.SUPERADMIN_USERNAME?.trim();
+  const password = process.env.SUPERADMIN_PASSWORD;
+  if (!username && !password) return;
+  if (!username || !password) {
+    console.warn('[Super admin] Faltan datos: define SUPERADMIN_USERNAME y SUPERADMIN_PASSWORD (las dos).');
+    return;
+  }
+  const current = (await db.prepare("SELECT username, password_hash, active FROM users WHERE role = 'superadmin'").get()) as
+    | { username: string; password_hash: string; active: number }
+    | undefined;
+  if (current && current.active && current.username === username && bcrypt.compareSync(password, current.password_hash)) return;
+  try {
+    await saveSuperAdmin(username, password);
+    console.log('[Super admin] Guardado desde las variables del servidor.');
+  } catch (err) {
+    // El mensaje explica la regla incumplida; la contraseña nunca se escribe en el registro
+    console.warn('[Super admin] NO se creó:', (err as Error).message);
+  }
+}

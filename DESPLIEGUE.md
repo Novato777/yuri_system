@@ -32,6 +32,8 @@ Variables de entorno (**Environment**):
 | `NODE_VERSION` | `22` |
 | `CORS_ORIGIN` | Se completa en el paso 4 |
 | `KEEP_ALIVE_HOURS` | `6-22` (opcional) |
+| `SUPERADMIN_USERNAME` | 5 o más caracteres: letras, números, punto o guion. No `admin` |
+| `SUPERADMIN_PASSWORD` | 12 a 72 caracteres, variada y sin el usuario dentro |
 
 Cuando termine, abre `https://TU-SERVICIO.onrender.com/api/health`. Debe responder `{"ok":true}`.
 
@@ -55,13 +57,14 @@ En `CORS_ORIGIN` escribe la dirección de Vercel, por ejemplo `https://tu-proyec
 
 ## 5. Crear los usuarios
 
-Render gratuito no tiene terminal, así que se hace desde tu computador contra la base de Neon:
+El super administrador se crea solo al arrancar, con `SUPERADMIN_USERNAME` y `SUPERADMIN_PASSWORD`.
+Si no cumplen las reglas, el registro (**Logs**) de Render muestra `[Super admin] NO se creó` y el motivo.
 
-1. Pon la cadena de Neon en `backend/.env`: `DATABASE_URL=postgresql://...`
-2. En la carpeta principal: `npm run superadmin` y elige usuario y contraseña.
-3. **Quita esa línea de `backend/.env`** (o cámbiala por una base de pruebas), para no tocar los datos reales al desarrollar.
-4. En la web, haz doble toque en el logo del login, entra como super administrador y crea el usuario del cliente.
-5. El cliente entra, cambia su contraseña y completa **Datos de mi negocio** (logo, WhatsApp, dirección, domicilio).
+1. En la web, haz **doble toque en el logo** del login y entra como super administrador.
+2. Crea el usuario del cliente y entrégale la contraseña temporal.
+3. El cliente entra, cambia su contraseña y completa **Datos de mi negocio** (logo, WhatsApp, dirección, domicilio).
+
+Para cambiar la contraseña del super administrador, edita la variable en Render y guarda.
 
 ## 6. Comprobar antes de entregar
 

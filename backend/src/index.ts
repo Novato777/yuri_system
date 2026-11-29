@@ -32,6 +32,7 @@ import {
 } from './auth';
 import type { Role } from './auth';
 import { createSuperAdminRouter } from './superadmin';
+import { ensureSuperAdminFromEnv } from './users';
 import { createPushRouter, initPush, notifyStoreOrder, startReminders } from './notifications';
 import { startKeepAlive } from './keepAlive';
 import { PHOTO_URL, servePhoto, uploadPhoto } from './photos';
@@ -41,6 +42,7 @@ import { Order, OrderItem } from './shared/types';
 // Base vacía: sin usuarios ni datos de ejemplo. El super admin se crea con `npm run superadmin`
 await initSchema();
 await ensureConfig();
+await ensureSuperAdminFromEnv();
 const pushPublicKey = await initPush();
 
 const app = express();
