@@ -34,6 +34,7 @@ import type { Role } from './auth';
 import { createSuperAdminRouter } from './superadmin';
 import { createPushRouter, initPush, notifyStoreOrder, startReminders } from './notifications';
 import { startKeepAlive } from './keepAlive';
+import { PHOTO_URL, servePhoto, uploadPhoto } from './photos';
 import { calculateProductCost, getCurrentTime, getEffectivePrice, getTodayISO } from './shared/calculations';
 import { Order, OrderItem } from './shared/types';
 
@@ -101,15 +102,12 @@ const phone = z
   .trim()
   .max(40)
   .regex(/^[0-9+()\-\s]*$/, 'El teléfono solo puede tener números.');
-/** Imágenes: solo las del propio sistema o enlaces https */
+/** Fotos: vacío (sin foto), una subida al sistema o un enlace https */
 const imageUrl = z
   .string()
   .trim()
   .max(500)
-  .refine(
-    (v) => /^\/images\/[A-Za-z0-9._-]+\.(jpe?g|png|webp|gif)$/i.test(v) || /^https:\/\/[^\s"'<>]+$/i.test(v),
-    'Imagen inválida.'
-  );
+  .refine((v) => v === '' || PHOTO_URL.test(v) || /^https:\/\/[^\s"'<>]+$/i.test(v), 'Imagen inválida.');
 
 /**
  * Las operaciones que cambian datos se atienden de una en una: así dos pedidos o pagos simultáneos
@@ -188,7 +186,10 @@ if (corsOrigins.length > 0) {
 // El logo es lo único que pesa más: tiene su propio límite, aplicado después de verificar la sesión
 const LOGO_PATH = '/api/config/logo';
 const smallJson = express.json({ limit: '100kb' });
-app.use((req, res, next) => (req.path === LOGO_PATH ? next() : smallJson(req, res, next)));
+app.use((req, res, next) => (req.path === LOGO_PATH || req.path === '/api/photos' ? next() : smallJson(req, res, next)));
+
+// Las fotos tienen su propio límite: la tienda pide muchas a la vez
+app.get('/api/public/photos/:id', createRateLimiter(3000, 5 * 60 * 1000), servePhoto);
 
 // Límite general para toda la API + límites específicos más estrictos
 app.use('/api', createRateLimiter(600, 5 * 60 * 1000));
@@ -219,6 +220,11 @@ const loginSchema = z.object({
 
 // Hash ficticio para que el tiempo de respuesta sea igual exista o no el usuario
 const DUMMY_HASH = bcrypt.hashSync(randomUUID(), 12);
+
+async function getUserPhoto(userId: string): Promise<string> {
+  const row = (await db.prepare('SELECT photo FROM users WHERE id = ?').get(userId)) as { photo: string } | undefined;
+  return row?.photo ?? '';
+}
 
 async function getMustChange(userId: string): Promise<boolean> {
   const row = (await db.prepare('SELECT must_change_password FROM users WHERE id = ?').get(userId)) as
@@ -265,7 +271,7 @@ function loginHandler(role: Role) {
 
     const payload = { userId: user.id, username: user.username, fullName: user.full_name, role: user.role };
     const token = signToken(payload, Number(user.token_version));
-    res.json({ token, user: payload, mustChangePassword: await getMustChange(user.id) });
+    res.json({ token, user: { ...payload, photo: await getUserPhoto(user.id) }, mustChangePassword: await getMustChange(user.id) });
   };
 }
 
@@ -274,7 +280,8 @@ app.post('/api/superadmin/login', createRateLimiter(5, 15 * 60 * 1000), loginHan
 app.use('/api/superadmin', requireSuperAdmin, createSuperAdminRouter());
 
 app.get('/api/auth/me', requireAuth, async (req, res) => {
-  res.json({ user: req.user, mustChangePassword: await getMustChange(req.user!.userId) });
+  const userId = req.user!.userId;
+  res.json({ user: { ...req.user, photo: await getUserPhoto(userId) }, mustChangePassword: await getMustChange(userId) });
 });
 
 const changePasswordSchema = z.object({
@@ -335,6 +342,17 @@ async function requirePasswordChanged(req: Request, res: Response, next: NextFun
 const admin = [requireAuth, requirePasswordChanged];
 
 app.use('/api/push', ...admin, createPushRouter(pushPublicKey));
+app.post('/api/photos', ...admin, ...uploadPhoto);
+
+app.put('/api/auth/photo', ...admin, async (req, res) => {
+  const photo = z.union([z.literal(''), z.string().regex(PHOTO_URL)]).safeParse(req.body?.photo);
+  if (!photo.success) {
+    res.status(400).json({ error: 'Foto inválida.' });
+    return;
+  }
+  await db.prepare('UPDATE users SET photo = ? WHERE id = ?').run(photo.data, req.user!.userId);
+  res.json({ photo: photo.data });
+});
 
 /* ==================== PUBLIC STOREFRONT API ==================== */
 
@@ -536,7 +554,7 @@ const productSchema = z.object({
   isOffer: z.boolean().default(false),
   offerLabel: z.string().trim().max(40).optional(),
   showInStore: z.boolean().default(true),
-  image: imageUrl.default('/images/carne-clasica.jpg'),
+  image: imageUrl.default(''),
   extraProductionCost: money.default(0),
   recipe: z
     .array(

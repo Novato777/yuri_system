@@ -65,7 +65,8 @@ const TOPICS: Topic[] = [
     what: 'Los paquetes listos para vender.',
     steps: [
       'Toca un producto y luego “Sumar” o “Restar”, escribe la cantidad y confirma.',
-      'En “Editar” cambias precio, foto, oferta y si se muestra en la tienda.',
+      'Al crear o “Editar” un producto toca “Agregar foto” para tomarla o elegirla del celular.',
+      'En “Editar” también cambias precio, oferta y si se muestra en la tienda.',
       '“Ver costo” te dice cuánto te cuesta hacer un paquete.',
     ],
   },

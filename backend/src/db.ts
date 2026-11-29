@@ -151,7 +151,7 @@ export async function initSchema() {
       is_offer INTEGER NOT NULL DEFAULT 0,
       offer_label TEXT,
       show_in_store INTEGER NOT NULL DEFAULT 1,
-      image TEXT NOT NULL DEFAULT '/images/carne-clasica.jpg',
+      image TEXT NOT NULL DEFAULT '',
       extra_production_cost DOUBLE PRECISION NOT NULL DEFAULT 0
     );
 
@@ -248,11 +248,21 @@ export async function initSchema() {
       FOREIGN KEY (credit_id) REFERENCES credits(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS photos (
+      id TEXT PRIMARY KEY,
+      mime TEXT NOT NULL,
+      data BYTEA NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS roadmap_votes (
       feature_id TEXT PRIMARY KEY
     );
-  `);
 
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS photo TEXT NOT NULL DEFAULT '';
+    ALTER TABLE cash_transactions ADD COLUMN IF NOT EXISTS seq BIGSERIAL;
+    UPDATE products SET image = '' WHERE image LIKE '/images/%';
+  `);
 }
 
 /** Crea la configuración vacía del negocio (se completa en "Datos de mi negocio"). No carga datos de ejemplo. */

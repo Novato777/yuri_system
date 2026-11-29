@@ -22,6 +22,8 @@ import { Modal, ModalActions } from '../components/ui/Modal';
 import { EmptyState, Field, SearchInput, SegmentedControl } from '../components/ui/Controls';
 import { FormError, MoneyInput, useSaver } from '../components/ui/Inputs';
 import { IngredientsTab } from './inventory/IngredientsTab';
+import { PhotoPicker } from '../components/PhotoPicker';
+import { ProductPhoto } from '../components/ui/Photo';
 import { StockModal } from './inventory/StockModal';
 
 const marginTone = (m: number) =>
@@ -64,7 +66,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ action, onActionHa
   const [pOfferLabel, setPOfferLabel] = useState('Oferta');
   const [pShowStore, setPShowStore] = useState(true);
   const [pExtraCost, setPExtraCost] = useState(2200);
-  const [pImage, setPImage] = useState('/images/carne-clasica.jpg');
+  const [pImage, setPImage] = useState('');
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [pRecipe, setPRecipe] = useState<RecipeItem[]>([]);
 
   useEffect(() => {
@@ -90,7 +93,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ action, onActionHa
     setPOfferLabel('Oferta');
     setPShowStore(true);
     setPExtraCost(0);
-    setPImage('/images/carne-clasica.jpg');
+    setPImage('');
     saver.clearError();
     setPRecipe([]);
     setShowProductModal(true);
@@ -223,7 +226,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ action, onActionHa
                       aria-label={`Ver ${product.name}`}
                     >
                       <span className="relative block aspect-[4/3] bg-coal-800">
-                        <img src={product.image} alt="" className="h-full w-full object-cover" loading="lazy" />
+                        <ProductPhoto image={product.image} />
                         {!product.showInStore && (
                           <span className="badge absolute right-2 top-2 bg-stone-800 text-white">
                             <EyeOff className="h-3.5 w-3.5" /> Oculto
@@ -257,7 +260,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ action, onActionHa
         {detail && detailCost && (
           <div className="space-y-4">
             <div className="relative aspect-video overflow-hidden rounded-2xl bg-coal-800">
-              <img src={detail.image} alt="" className="h-full w-full object-cover" />
+              <ProductPhoto image={detail.image} />
               <div className="absolute left-2 top-2 flex flex-wrap gap-1.5">
                 <span className="badge bg-stone-900/80 text-white">{detail.category}</span>
                 {detail.isOffer && (
@@ -393,6 +396,14 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ action, onActionHa
           {/* 1. Basic info */}
           <fieldset className="space-y-3">
             <legend className="mb-2 text-xs font-extrabold uppercase tracking-wider text-stone-400">1 · Información</legend>
+            <PhotoPicker
+              label="Foto del producto"
+              hasPhoto={Boolean(pImage)}
+              preview={<ProductPhoto image={pImage} />}
+              onChange={setPImage}
+              onBusy={setUploadingPhoto}
+              hint="Es la foto que verán tus clientes en la tienda."
+            />
             <Field label="Nombre del producto">
               <input required value={pName} onChange={(e) => setPName(e.target.value)} placeholder="Ej: Carne Clásica Res 150g" className="input" />
             </Field>
@@ -411,14 +422,6 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ action, onActionHa
             </div>
             <Field label="Descripción corta" hint="Se muestra en la tienda online">
               <input value={pDesc} onChange={(e) => setPDesc(e.target.value)} className="input" />
-            </Field>
-            <Field label="Imagen">
-              <select value={pImage} onChange={(e) => setPImage(e.target.value)} className="input">
-                <option value="/images/carne-clasica.jpg">Carne clásica res</option>
-                <option value="/images/carne-angus.jpg">Carne Angus gourmet</option>
-                <option value="/images/carne-pollo.jpg">Carne pollo finas hierbas</option>
-                <option value="/images/carne-bbq.jpg">Carne res & tocineta BBQ</option>
-              </select>
             </Field>
           </fieldset>
 
@@ -541,7 +544,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ action, onActionHa
           <FormError message={saver.error} />
 
           <ModalActions onCancel={() => setShowProductModal(false)}>
-            <button type="submit" disabled={saver.saving} className="btn btn-primary">
+            <button type="submit" disabled={saver.saving || uploadingPhoto} className="btn btn-primary">
               Guardar producto
             </button>
           </ModalActions>

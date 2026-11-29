@@ -19,6 +19,7 @@ export interface AuthUser {
   username: string;
   fullName: string;
   role: string;
+  photo?: string;
 }
 
 interface AppState {
@@ -118,6 +119,8 @@ interface StoreContextValue extends AppState {
   updateConfig: (updates: Partial<BusinessConfig>) => Promise<void>;
   uploadLogo: (dataUrl: string) => Promise<void>;
   removeLogo: () => Promise<void>;
+  /** Foto de perfil de quien usa el sistema */
+  setUserPhoto: (photo: string) => Promise<void>;
   toggleRoadmapVote: (featureId: string) => Promise<void>;
 }
 
@@ -357,6 +360,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const removeLogo: StoreContextValue['removeLogo'] = () => runMutation('/api/config/logo', 'DELETE');
 
+  const setUserPhoto: StoreContextValue['setUserPhoto'] = async (photo) => {
+    await apiRequest('/api/auth/photo', { method: 'PUT', body: JSON.stringify({ photo }) });
+    setUser((prev) => (prev ? { ...prev, photo } : prev));
+  };
+
   const toggleRoadmapVote: StoreContextValue['toggleRoadmapVote'] = (featureId) =>
     runMutation(`/api/roadmap/${encodeURIComponent(featureId)}/toggle`, 'POST');
 
@@ -394,6 +402,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         updateConfig,
         uploadLogo,
         removeLogo,
+        setUserPhoto,
         toggleRoadmapVote,
       }}
     >

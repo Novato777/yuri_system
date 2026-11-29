@@ -20,6 +20,7 @@ import { DeliveryType, PublicConfig, PublicProduct } from '../types';
 import { buildWhatsAppOrderUrl, formatCOP, getEffectivePrice } from '../utils/calculations';
 import { logoUrl } from '../services/apiBase';
 import { fetchStore, sendOrder, StoreData } from './publicApi';
+import { ProductPhoto } from '../components/ui/Photo';
 
 /** Debe coincidir con el máximo por producto que acepta el servidor */
 const MAX_PER_PRODUCT = 200;
@@ -349,8 +350,8 @@ export const StorefrontPage: React.FC = () => {
               const quantity = cart[product.id] || 0;
               return (
                 <li key={product.id} className="card flex min-w-0 flex-col overflow-hidden">
-                  <div className="relative aspect-square bg-coal-800 sm:aspect-[4/3]">
-                    <img src={product.image} alt={product.name} loading="lazy" className="h-full w-full object-cover" />
+                  <div className="relative aspect-square bg-stone-200 sm:aspect-[4/3]">
+                    <ProductPhoto image={product.image} alt={product.name} />
                     {product.isOffer && (
                       <span className="absolute left-2 top-2 inline-flex max-w-[calc(100%-1rem)] items-center gap-1 rounded-full bg-mustard px-2 py-1 text-xs font-extrabold text-coal-900 shadow sm:left-3 sm:top-3 sm:px-3 sm:text-sm">
                         <Tag className="h-3.5 w-3.5 shrink-0" /> {product.offerLabel || 'Oferta'}
@@ -479,7 +480,9 @@ export const StorefrontPage: React.FC = () => {
                   {items.map(({ product, quantity, unitPrice, lineTotal }) => (
                     <li key={product.id} className="card space-y-2.5 p-3">
                       <div className="flex gap-3">
-                        <img src={product.image} alt="" className="h-14 w-14 shrink-0 rounded-xl object-cover" />
+                        <span className="h-14 w-14 shrink-0 overflow-hidden rounded-xl">
+                          <ProductPhoto image={product.image} />
+                        </span>
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-extrabold leading-tight break-words">{product.name}</p>
                           <p className="text-xs text-stone-500">{formatCOP(unitPrice)} c/u</p>

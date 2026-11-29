@@ -110,7 +110,7 @@ async function insert() {
   const costs: number[] = [];
   for (const p of products) {
     await insProd.run(p.id, p.name, p.desc, p.cat, p.pres, p.units, p.stock, p.min, p.price, p.offer, p.offer ? 1 : 0,
-      p.label, p.show, `/images/carne-${p.img}.jpg`, p.extra);
+      p.label, p.show, '', p.extra);
     let cost = p.extra;
     for (const [key, qty] of Object.entries(p.recipe)) {
       await insRec.run(p.id, `demo-ing-${key}`, qty);

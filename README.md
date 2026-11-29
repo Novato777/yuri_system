@@ -76,7 +76,7 @@ frontend/
 ├── vite.config.ts            # Proxy /api -> localhost:4000 en desarrollo
 ├── .env.example              # VITE_API_URL
 ├── index.html
-├── public/images/            # Fotos de productos
+├── public/                   # Íconos y servicio de notificaciones
 └── src/
     ├── App.tsx  main.tsx  index.css   # Sistema (entra por index.html)
     ├── store/                # Tienda pública (entra por tienda/index.html)

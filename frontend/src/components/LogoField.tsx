@@ -2,37 +2,8 @@ import React from 'react';
 import { Camera, ImagePlus, Trash2 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { logoUrl } from '../services/apiBase';
+import { shrinkImage } from '../utils/image';
 import { FormError, useSaver } from './ui/Inputs';
-
-const MAX_SIDE = 512;
-const MAX_BYTES = 700 * 1024;
-
-/** Reduce la foto en el celular antes de subirla: las de la cámara pesan varios megas */
-async function shrinkImage(file: File): Promise<string> {
-  const url = URL.createObjectURL(file);
-  try {
-    const img = new Image();
-    await new Promise<void>((resolve, reject) => {
-      img.onload = () => resolve();
-      img.onerror = () => reject(new Error('No pudimos leer esa foto. Prueba con una PNG o JPG.'));
-      img.src = url;
-    });
-
-    for (let side = MAX_SIDE; side >= 128; side = Math.round(side * 0.75)) {
-      const scale = Math.min(1, side / Math.max(img.width, img.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(img.width * scale));
-      canvas.height = Math.max(1, Math.round(img.height * scale));
-      canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
-      // WEBP conserva la transparencia; si el navegador no lo soporta devuelve PNG
-      const dataUrl = canvas.toDataURL('image/webp', 0.9);
-      if ((dataUrl.length * 3) / 4 < MAX_BYTES) return dataUrl;
-    }
-    throw new Error('La foto es demasiado pesada. Elige otra.');
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
 
 export const LogoField: React.FC = () => {
   const { config, uploadLogo, removeLogo } = useStore();
@@ -41,7 +12,7 @@ export const LogoField: React.FC = () => {
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (file) void run(async () => uploadLogo(await shrinkImage(file)));
+    if (file) void run(async () => uploadLogo(await shrinkImage(file, 512, 'image/png')));
   };
 
   return (

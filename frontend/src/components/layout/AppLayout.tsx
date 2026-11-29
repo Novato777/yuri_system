@@ -6,6 +6,7 @@ import {
   ArrowDownCircle,
   ArrowUpCircle,
   Bell,
+  Camera,
   ChevronRight,
   LayoutGrid,
   Plus,
@@ -30,6 +31,8 @@ import type { QuickAction } from '../../App';
 import { useStore } from '../../context/StoreContext';
 import { BrandLogo } from '../ui/BrandLogo';
 import { Modal } from '../ui/Modal';
+import { Avatar } from '../ui/Photo';
+import { PhotoPicker } from '../PhotoPicker';
 import { NotificationSettings } from '../NotificationSettings';
 import { ChangePasswordForm } from '../ChangePasswordForm';
 import { BusinessSettingsForm } from '../BusinessSettingsForm';
@@ -50,7 +53,8 @@ interface NavItem {
 }
 
 export const AppLayout: React.FC<AppLayoutProps> = ({ activeModule, onNavigate, children }) => {
-  const { config, orders, products, ingredients, logout, user } = useStore();
+  const { config, orders, products, ingredients, logout, user, setUserPhoto } = useStore();
+  const [photoOpen, setPhotoOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -121,6 +125,14 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ activeModule, onNavigate, 
   const accountActions: { label: string; icon: NavItem['icon']; onClick: () => void; danger?: boolean }[] = [
     { label: 'Ver mi tienda (se abre aparte)', icon: ExternalLink, onClick: openStore },
     { label: copiedLink ? '¡Enlace copiado!' : 'Copiar enlace de mi tienda', icon: copiedLink ? Check : Link2, onClick: copyStoreLink },
+    {
+      label: 'Mi foto de perfil',
+      icon: Camera,
+      onClick: () => {
+        setPhotoOpen(true);
+        setMenuOpen(false);
+      },
+    },
     {
       label: 'Notificaciones',
       icon: Bell,
@@ -197,6 +209,13 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ activeModule, onNavigate, 
         {navItems.filter((i) => i.group === 'more').map(navButton)}
       </nav>
       <div className="space-y-2 border-t border-stone-200 p-3 pb-safe">
+        <button type="button" onClick={() => setPhotoOpen(true)} className="flex w-full items-center gap-3 rounded-2xl p-2 text-left hover:bg-stone-100">
+          <Avatar photo={user?.photo} className="h-10 w-10" />
+          <span className="min-w-0">
+            <span className="block text-sm font-extrabold break-words">{user?.fullName}</span>
+            <span className="block text-xs text-stone-500">Cambiar mi foto</span>
+          </span>
+        </button>
         <button type="button" onClick={openStore} className="btn btn-outline w-full">
           <Store className="h-5 w-5" />
           Ver mi tienda
@@ -401,7 +420,18 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ activeModule, onNavigate, 
           <div className="fixed inset-0 bg-coal-900/70" onClick={() => setMenuOpen(false)} />
           <div className="relative z-10 mx-auto flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[2rem] bg-cream animate-sheet">
             <div className="ember flex items-center justify-between gap-3 px-5 py-4">
-              <div className="min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setPhotoOpen(true);
+                  setMenuOpen(false);
+                }}
+                aria-label="Cambiar mi foto de perfil"
+                className="shrink-0"
+              >
+                <Avatar photo={user?.photo} className="h-14 w-14 ring-2 ring-white/40" />
+              </button>
+              <div className="min-w-0 flex-1">
                 <p className="break-words font-display text-xl font-extrabold">{user?.fullName}</p>
                 <p className="break-words text-sm text-stone-200">{config.businessName}</p>
               </div>
@@ -469,6 +499,18 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ activeModule, onNavigate, 
           </div>
         </div>
       )}
+
+      <Modal open={photoOpen} onClose={() => setPhotoOpen(false)} title="Mi foto de perfil" maxWidth="sm">
+        {photoOpen && (
+          <PhotoPicker
+            label={user?.fullName || 'Mi foto'}
+            hasPhoto={Boolean(user?.photo)}
+            preview={<Avatar photo={user?.photo} className="h-24 w-24" />}
+            onChange={setUserPhoto}
+            hint="La foto se guarda al elegirla. El logo de la tienda se cambia en “Datos de mi negocio”."
+          />
+        )}
+      </Modal>
 
       <Modal open={noticesOpen} onClose={() => setNoticesOpen(false)} title="Notificaciones" maxWidth="sm">
         {noticesOpen && <NotificationSettings />}
