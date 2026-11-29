@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { Notifications, takeInitialModule } from './components/Notifications';
 import { ModuleId } from './types';
 import { StoreProvider, useStore } from './context/StoreContext';
@@ -13,6 +13,7 @@ import { StatsPage } from './pages/StatsPage';
 import { HelpPage } from './pages/HelpPage';
 import { UpdatesPage } from './pages/UpdatesPage';
 import { LoginPage } from './pages/LoginPage';
+import { LandingPage } from './pages/LandingPage';
 import { SuperAdminPage } from './pages/SuperAdminPage';
 import { ForcePasswordChangePage } from './pages/ForcePasswordChangePage';
 
@@ -24,6 +25,8 @@ const AppShell: React.FC = () => {
   const [activeModule, setActiveModule] = useState<ModuleId>(takeInitialModule);
   const [action, setAction] = useState<QuickAction | null>(null);
   const [superAdmin, setSuperAdmin] = useState(false);
+  const [landing, setLanding] = useState(false);
+  const closeLanding = useCallback(() => setLanding(false), []);
 
   const handleNavigate = (module: ModuleId, quick?: QuickAction) => {
     setActiveModule(module);
@@ -48,7 +51,8 @@ const AppShell: React.FC = () => {
     if (superAdmin) {
       return <SuperAdminPage onExit={() => setSuperAdmin(false)} />;
     }
-    return <LoginPage onOpenSuperAdmin={() => setSuperAdmin(true)} />;
+    if (landing) return <LandingPage onBack={closeLanding} />;
+    return <LoginPage onOpenSuperAdmin={() => setSuperAdmin(true)} onOpenLanding={() => setLanding(true)} />;
   }
 
   // Primera entrada con la contraseña inicial: obligatorio cambiarla

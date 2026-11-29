@@ -1,13 +1,14 @@
 import React, { useRef, useState } from 'react';
-import { Lock, LogIn, ShieldCheck, User } from 'lucide-react';
+import { Lock, LogIn, ShieldCheck, Info, User } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { BrandLogo } from '../components/ui/BrandLogo';
 
 interface LoginPageProps {
   onOpenSuperAdmin: () => void;
+  onOpenLanding: () => void;
 }
 
-export const LoginPage: React.FC<LoginPageProps> = ({ onOpenSuperAdmin }) => {
+export const LoginPage: React.FC<LoginPageProps> = ({ onOpenSuperAdmin, onOpenLanding }) => {
   const { login, config } = useStore();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -98,6 +99,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onOpenSuperAdmin }) => {
             </span>
           </div>
         </form>
+
+        <button type="button" onClick={onOpenLanding} className="btn btn-outline w-full">
+          <Info className="h-5 w-5 text-brand-700" />
+          Ver página
+        </button>
 
       </div>
         </div>

@@ -69,5 +69,10 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
     throw new ApiError(msg, res.status);
   }
 
+  // Una respuesta "correcta" que no es JSON significa que no contestó el servidor (dirección mal configurada)
+  if (data === null) {
+    throw new ApiError('No pudimos conectar con el servidor. Revisa la configuración.', res.status);
+  }
+
   return data as T;
 }
