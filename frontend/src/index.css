@@ -1,23 +1,32 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Nunito", ui-rounded, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-display: "Nunito", ui-rounded, -apple-system, sans-serif;
+  --font-sans: "Figtree", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Bricolage Grotesque", "Figtree", sans-serif;
   --breakpoint-xs: 26rem;
 
-  /* Color de marca: naranja "brasa" */
-  --color-brand-50: #fff7ed;
-  --color-brand-100: #ffedd5;
-  --color-brand-200: #fed7aa;
-  --color-brand-300: #fdba74;
-  --color-brand-400: #fb923c;
-  --color-brand-500: #f97316;
-  --color-brand-600: #ea580c;
-  --color-brand-700: #c2410c;
-  --color-brand-800: #9a3412;
-  --color-brand-900: #7c2d12;
+  /* Brasa: color principal */
+  --color-brand-50: #fff3ec;
+  --color-brand-100: #ffe3d1;
+  --color-brand-200: #ffc5a3;
+  --color-brand-300: #ff9c69;
+  --color-brand-400: #fb7237;
+  --color-brand-500: #f25410;
+  --color-brand-600: #dd4308;
+  --color-brand-700: #bf3708;
+  --color-brand-800: #992e0e;
+  --color-brand-900: #7a2810;
 
-  --color-cream: #faf7f2;
+  /* Carbón y mostaza */
+  --color-coal-700: #4b352c;
+  --color-coal-800: #35241e;
+  --color-coal-900: #241713;
+  --color-mustard: #ffb627;
+
+  --color-cream: #ece7e3;
+
+  --shadow-card: 0 1px 2px rgb(74 40 24 / 0.06), 0 8px 24px -12px rgb(74 40 24 / 0.16);
+  --shadow-float: 0 4px 10px rgb(36 23 19 / 0.08), 0 16px 40px -12px rgb(36 23 19 / 0.28);
 }
 
 @layer base {
@@ -30,7 +39,15 @@
 
   body {
     background: var(--color-cream);
-    color: #292524;
+    color: #2b211d;
+    font-optical-sizing: auto;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.015em;
   }
 
   button:not(:disabled),
@@ -47,7 +64,22 @@
 /* ---------- Piezas reutilizables ---------- */
 @layer components {
   .card {
-    @apply rounded-2xl border border-stone-200 bg-white;
+    @apply rounded-3xl bg-white shadow-card ring-1 ring-stone-900/10;
+  }
+
+  /* Superficie de identidad: carbón que se enciende en brasa */
+  .ember {
+    color: #fff;
+    background:
+      radial-gradient(120% 90% at 100% 100%, rgb(242 84 16 / 0.85) 0%, rgb(191 55 8 / 0.35) 38%, transparent 68%),
+      linear-gradient(160deg, var(--color-coal-900) 0%, var(--color-coal-800) 100%);
+  }
+
+  .money {
+    font-family: var(--font-display);
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
   }
 
   .field-label {
@@ -55,26 +87,26 @@
   }
 
   .input {
-    @apply w-full rounded-xl border-2 border-stone-200 bg-white px-3.5 py-3 text-base text-stone-900 transition-colors placeholder:text-stone-400 focus:border-brand-500 focus:outline-none;
+    @apply min-h-12 w-full rounded-2xl border-2 border-transparent bg-stone-100 px-4 py-3 text-base text-stone-900 transition-colors placeholder:text-stone-500 focus:border-brand-500 focus:bg-white focus:outline-none;
   }
 
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-base font-bold whitespace-nowrap transition-all active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50;
+    @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-2xl px-5 py-3 text-base font-bold whitespace-nowrap transition-all active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50;
   }
   .btn-sm {
-    @apply rounded-xl px-3.5 py-2.5 text-sm;
+    @apply min-h-11 rounded-xl px-3.5 py-2.5 text-sm;
   }
   .btn-primary {
-    @apply bg-brand-700 text-white hover:bg-brand-800;
+    @apply bg-linear-to-b from-brand-600 to-brand-700 text-white shadow-[0_8px_18px_-8px_rgb(191_55_8/0.7),inset_0_1px_0_rgb(255_255_255/0.2)] hover:from-brand-700 hover:to-brand-800;
   }
   .btn-dark {
-    @apply bg-stone-800 text-white hover:bg-stone-900;
+    @apply bg-coal-900 text-white hover:bg-coal-700;
   }
   .btn-success {
-    @apply bg-emerald-700 text-white hover:bg-emerald-800;
+    @apply bg-emerald-700 text-white shadow-[0_8px_18px_-8px_rgb(4_120_87/0.7)] hover:bg-emerald-800;
   }
   .btn-outline {
-    @apply border-2 border-stone-200 bg-white text-stone-700 hover:bg-stone-50;
+    @apply bg-white text-stone-800 ring-1 ring-stone-900/10 ring-inset hover:bg-stone-50;
   }
   .btn-soft {
     @apply bg-brand-50 text-brand-800 hover:bg-brand-100;
@@ -141,6 +173,71 @@
   }
 }
 
+/* Carrito de la tienda: entra de derecha a izquierda sobre la tienda difuminada */
+@keyframes drawerIn {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes backdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-drawer {
+  animation: drawerIn 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-backdrop {
+  animation: backdropIn 0.3s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-drawer,
+  .animate-backdrop {
+    animation: none;
+  }
+}
+
 .pb-safe {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+/* Hoja que sube desde abajo (menú, acciones y formularios en celular) */
+@keyframes sheetUp {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+.animate-sheet {
+  animation: sheetUp 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-sheet {
+    animation: none;
+  }
 }

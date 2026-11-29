@@ -47,12 +47,12 @@ export const Modal: React.FC<ModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="fixed inset-0 bg-stone-950/60 backdrop-blur-xs" onClick={onClose} />
+      <div className="fixed inset-0 bg-coal-900/70 backdrop-blur-xs" onClick={onClose} />
       <div
-        className={`relative z-10 flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl ring-1 ring-stone-200 animate-fade-in sm:rounded-2xl ${widthClasses[maxWidth]}`}
+        className={`relative z-10 flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[2rem] bg-white shadow-2xl animate-sheet sm:animate-fade-in sm:rounded-3xl ${widthClasses[maxWidth]}`}
       >
         {/* Grab handle (mobile bottom sheet) */}
-        <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-stone-200 sm:hidden" />
+        <div className="mx-auto mt-3 h-1.5 w-12 shrink-0 rounded-full bg-stone-300 sm:hidden" />
         <div className="flex items-start justify-between gap-4 border-b border-stone-100 px-5 py-3.5 sm:px-6 sm:py-4">
           <div className="min-w-0">
             <h3 className="text-xl font-extrabold text-stone-900">{title}</h3>
@@ -61,7 +61,7 @@ export const Modal: React.FC<ModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-stone-100 text-stone-500 transition-colors hover:bg-stone-100 hover:text-stone-700"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-stone-100 text-stone-600 transition-colors hover:bg-stone-100 hover:text-stone-700"
             aria-label="Cerrar"
           >
             <X className="h-6 w-6" />

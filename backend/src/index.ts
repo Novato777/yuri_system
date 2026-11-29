@@ -1,130 +1,329 @@
+import './env'; // primero: carga variables de entorno
 import path from 'node:path';
 import fs from 'node:fs';
-import express from 'express';
+import { randomUUID } from 'node:crypto';
+import express, { NextFunction, Request, Response } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import {
   db,
-  ensureDefaultAdmin,
+  ensureConfig,
   getConfig,
   getFullState,
   getIngredients,
   getNextOrderCode,
   getOrders,
   getProducts,
+  getPublicConfig,
+  getPublicProducts,
   initSchema,
-  seedBusinessData,
 } from './db';
-import { createRateLimiter, requireAuth, signToken } from './auth';
+import {
+  IS_PRODUCTION,
+  clearFailedLogins,
+  createRateLimiter,
+  isLoginLocked,
+  registerFailedLogin,
+  requireAuth,
+  requireSuperAdmin,
+  signToken,
+} from './auth';
+import type { Role } from './auth';
+import { createSuperAdminRouter } from './superadmin';
 import { calculateProductCost, getCurrentTime, getEffectivePrice, getTodayISO } from './shared/calculations';
 import { Order, OrderItem } from './shared/types';
 
-// Initialize SQLite database, default admin user & initial seed data if empty
+// Base vacía: sin usuarios ni datos de ejemplo. El super admin se crea con `npm run superadmin`
 initSchema();
-ensureDefaultAdmin();
-seedBusinessData(false);
+ensureConfig();
 
 const app = express();
 const PORT = Number(process.env.PORT || 4000);
+const HOST = process.env.HOST || '0.0.0.0';
 
-// Security middleware
+/* ==================== HELPERS ==================== */
+
+/** Error con mensaje seguro para mostrar al usuario. Cualquier otro error se responde genérico. */
+class HttpError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+function sendError(res: Response, err: unknown, fallback: string) {
+  if (err instanceof HttpError) {
+    res.status(err.status).json({ error: err.message });
+    return;
+  }
+  console.error('[API]', err);
+  res.status(500).json({ error: fallback });
+}
+
+/** Devuelve solo mensajes escritos por nosotros (en español); los genéricos de Zod se reemplazan */
+function firstIssue(error: z.ZodError, fallback: string) {
+  const msg = error.issues[0]?.message;
+  return msg && !/^(Invalid|Too |Unrecognized|Expected)/.test(msg) ? msg : fallback;
+}
+
+const newId = (prefix: string) => `${prefix}-${randomUUID()}`;
+
+/* ==================== VALIDATORS ==================== */
+
+const PAYMENT_METHODS = ['Efectivo', 'Transferencia', 'Nequi / Daviplata', 'Crédito'] as const;
+const CASH_CATEGORIES = [
+  'Venta Directa',
+  'Pedido Tienda',
+  'Pago Cliente',
+  'Compra Insumos',
+  'Arriendo y Servicios',
+  'Nómina y Mano de Obra',
+  'Transporte y Domicilios',
+  'Pago Crédito',
+  'Otros Gastos',
+  'Otros Ingresos',
+] as const;
+
+const money = z.number().min(0).max(10_000_000_000);
+const positiveMoney = z.number().positive().max(10_000_000_000);
+const idString = z.string().trim().min(1).max(80);
+const isoDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha inválida.')
+  .refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)), 'Fecha inválida.');
+const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/, 'Hora inválida.');
+const phone = z
+  .string()
+  .trim()
+  .max(40)
+  .regex(/^[0-9+()\-\s]*$/, 'El teléfono solo puede tener números.');
+/** Imágenes: solo las del propio sistema o enlaces https */
+const imageUrl = z
+  .string()
+  .trim()
+  .max(500)
+  .refine(
+    (v) => /^\/images\/[A-Za-z0-9._-]+\.(jpe?g|png|webp|gif)$/i.test(v) || /^https:\/\/[^\s"'<>]+$/i.test(v),
+    'Imagen inválida.'
+  );
+
+/* ==================== SECURITY MIDDLEWARE ==================== */
+
+// Detrás de un proxy/hosting (Render, Railway, Nginx...) define TRUST_PROXY=1 para ver la IP real
+if (process.env.TRUST_PROXY) {
+  const tp = process.env.TRUST_PROXY;
+  app.set('trust proxy', /^\d+$/.test(tp) ? Number(tp) : tp === 'true' ? 1 : tp);
+}
+
 app.use(
   helmet({
-    contentSecurityPolicy: false, // Allows Vite/Google Fonts seamlessly while preserving X-Frame-Options, X-Content-Type-Options, etc.
+    contentSecurityPolicy: {
+      useDefaults: true,
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+        fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+        connectSrc: ["'self'"],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        formAction: ["'self'"],
+        frameAncestors: ["'none'"],
+        // Permite usar el sistema en la red local por http (ej. desde el celular)
+        upgradeInsecureRequests: null,
+      },
+    },
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
   })
 );
-app.use(cors(process.env.CORS_ORIGIN ? { origin: process.env.CORS_ORIGIN.split(',') } : undefined));
-app.use(express.json({ limit: '1mb' }));
 
-const loginLimiter = createRateLimiter(20, 15 * 60 * 1000);
-const publicOrderLimiter = createRateLimiter(30, 15 * 60 * 1000);
+// CORS: solo si se definen dominios explícitos. Sin CORS_ORIGIN solo funciona desde el mismo dominio.
+const corsOrigins = (process.env.CORS_ORIGIN || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter((o) => o && o !== '*');
+if (corsOrigins.length > 0) {
+  app.use('/api', cors({ origin: corsOrigins, methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] }));
+}
+
+// El logo es lo único que pesa más: tiene su propio límite, aplicado después de verificar la sesión
+const LOGO_PATH = '/api/config/logo';
+const smallJson = express.json({ limit: '100kb' });
+app.use((req, res, next) => (req.path === LOGO_PATH ? next() : smallJson(req, res, next)));
+
+// Límite general para toda la API + límites específicos más estrictos
+app.use('/api', createRateLimiter(600, 5 * 60 * 1000));
+const loginLimiter = createRateLimiter(10, 15 * 60 * 1000);
+const publicOrderLimiter = createRateLimiter(8, 15 * 60 * 1000);
+const publicOrderGlobalLimiter = createRateLimiter(60, 60 * 60 * 1000, () => 'global');
+
+// Las respuestas de la API nunca se guardan en caché (datos privados del negocio)
+app.use('/api', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
 
 /* ==================== HEALTH ==================== */
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, database: 'sqlite', timestamp: new Date().toISOString() });
+  res.json({ ok: true });
 });
 
 /* ==================== AUTH ==================== */
 
 const loginSchema = z.object({
   username: z.string().trim().min(1).max(60),
-  password: z.string().min(1).max(120),
+  password: z.string().min(1).max(200),
 });
 
-app.post('/api/auth/login', loginLimiter, (req, res) => {
-  const parsed = loginSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Ingresa usuario y contraseña válidos.' });
-    return;
-  }
+// Hash ficticio para que el tiempo de respuesta sea igual exista o no el usuario
+const DUMMY_HASH = bcrypt.hashSync(randomUUID(), 12);
 
-  const { username, password } = parsed.data;
-  const user = db
-    .prepare('SELECT id, username, password_hash, full_name, role FROM users WHERE LOWER(username) = LOWER(?)')
-    .get(username) as
-    | { id: string; username: string; password_hash: string; full_name: string; role: string }
+function getMustChange(userId: string): boolean {
+  const row = db.prepare('SELECT must_change_password FROM users WHERE id = ?').get(userId) as
+    | { must_change_password: number }
     | undefined;
+  return Boolean(row?.must_change_password);
+}
 
-  if (!user || !bcrypt.compareSync(password, user.password_hash)) {
-    res.status(401).json({ error: 'Usuario o contraseña incorrectos.' });
-    return;
-  }
+/** Login por rol: cada puerta solo acepta cuentas de su tipo y responde igual ante cualquier fallo */
+function loginHandler(role: Role) {
+  return (req: Request, res: Response) => {
+    const parsed = loginSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Ingresa usuario y contraseña válidos.' });
+      return;
+    }
 
-  const payload = {
-    userId: user.id,
-    username: user.username,
-    fullName: user.full_name,
-    role: user.role,
+    const { username, password } = parsed.data;
+    const lockKey = `${role}:${username}`;
+    const lockedMs = isLoginLocked(lockKey);
+    if (lockedMs > 0) {
+      res.status(429).json({
+        error: `Demasiados intentos fallidos. Espera ${Math.ceil(lockedMs / 60000)} minutos e inténtalo de nuevo.`,
+      });
+      return;
+    }
+
+    const user = db
+      .prepare(
+        `SELECT id, username, password_hash, full_name, role, token_version FROM users
+         WHERE LOWER(username) = LOWER(?) AND role = ? AND active = 1`
+      )
+      .get(username, role) as
+      | { id: string; username: string; password_hash: string; full_name: string; role: string; token_version: number }
+      | undefined;
+
+    const valid = bcrypt.compareSync(password, user?.password_hash ?? DUMMY_HASH);
+    if (!user || !valid) {
+      registerFailedLogin(lockKey);
+      res.status(401).json({ error: 'Usuario o contraseña incorrectos.' });
+      return;
+    }
+    clearFailedLogins(lockKey);
+
+    const payload = { userId: user.id, username: user.username, fullName: user.full_name, role: user.role };
+    const token = signToken(payload, Number(user.token_version));
+    res.json({ token, user: payload, mustChangePassword: getMustChange(user.id) });
   };
-  const token = signToken(payload);
-  res.json({ token, user: payload });
-});
+}
+
+app.post('/api/auth/login', loginLimiter, loginHandler('admin'));
+app.post('/api/superadmin/login', createRateLimiter(5, 15 * 60 * 1000), loginHandler('superadmin'));
+app.use('/api/superadmin', requireSuperAdmin, createSuperAdminRouter());
 
 app.get('/api/auth/me', requireAuth, (req, res) => {
-  res.json({ user: req.user });
+  res.json({ user: req.user, mustChangePassword: getMustChange(req.user!.userId) });
 });
 
 const changePasswordSchema = z.object({
-  currentPassword: z.string().min(1),
-  newPassword: z.string().min(6, 'La nueva contraseña debe tener al menos 6 caracteres.').max(120),
+  currentPassword: z.string().min(1).max(200),
+  newPassword: z
+    .string()
+    .min(8, 'La nueva contraseña debe tener al menos 8 caracteres.')
+    .max(200, 'La contraseña es demasiado larga.'),
 });
 
-app.post('/api/auth/change-password', requireAuth, (req, res) => {
+const WEAK_PASSWORDS = new Set(['12345678', '123456789', 'password', 'contraseña', 'admin123', 'qwerty123']);
+
+app.post('/api/auth/change-password', loginLimiter, requireAuth, (req, res) => {
   const parsed = changePasswordSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Datos inválidos.' });
+    res.status(400).json({ error: firstIssue(parsed.error, 'Datos inválidos.') });
     return;
   }
-  const user = db
-    .prepare('SELECT id, password_hash FROM users WHERE id = ?')
-    .get(req.user!.userId) as { id: string; password_hash: string } | undefined;
+  const { currentPassword, newPassword } = parsed.data;
+  if (WEAK_PASSWORDS.has(newPassword.toLowerCase()) || newPassword.toLowerCase() === req.user!.username.toLowerCase()) {
+    res.status(400).json({ error: 'Esa contraseña es muy fácil de adivinar. Elige otra.' });
+    return;
+  }
+  if (newPassword === currentPassword) {
+    res.status(400).json({ error: 'La nueva contraseña debe ser diferente a la actual.' });
+    return;
+  }
 
-  if (!user || !bcrypt.compareSync(parsed.data.currentPassword, user.password_hash)) {
+  const user = db
+    .prepare('SELECT id, password_hash, token_version FROM users WHERE id = ?')
+    .get(req.user!.userId) as { id: string; password_hash: string; token_version: number } | undefined;
+
+  if (!user || !bcrypt.compareSync(currentPassword, user.password_hash)) {
     res.status(400).json({ error: 'La contraseña actual no es correcta.' });
     return;
   }
 
-  const newHash = bcrypt.hashSync(parsed.data.newPassword, 10);
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(newHash, user.id);
-  res.json({ ok: true });
+  const newHash = bcrypt.hashSync(newPassword, 12);
+  const nextVersion = Number(user.token_version) + 1;
+  // Subir la versión invalida TODAS las sesiones abiertas en otros dispositivos
+  db.prepare('UPDATE users SET password_hash = ?, token_version = ?, must_change_password = 0 WHERE id = ?').run(
+    newHash,
+    nextVersion,
+    user.id
+  );
+  const token = signToken(req.user!, nextVersion);
+  res.json({ ok: true, token, user: req.user, mustChangePassword: false });
 });
+
+/** Rutas administrativas: sesión válida y contraseña inicial ya cambiada */
+function requirePasswordChanged(req: Request, res: Response, next: NextFunction) {
+  if (getMustChange(req.user!.userId)) {
+    res.status(403).json({ error: 'Debes cambiar la contraseña inicial antes de continuar.', code: 'PASSWORD_CHANGE_REQUIRED' });
+    return;
+  }
+  next();
+}
+const admin = [requireAuth, requirePasswordChanged];
 
 /* ==================== PUBLIC STOREFRONT API ==================== */
 
 app.get('/api/public/store', (_req, res) => {
   res.json({
-    config: getConfig(),
-    products: getProducts(true),
+    config: getPublicConfig(),
+    products: getPublicProducts(),
   });
 });
 
+app.get('/api/public/logo', (_req, res) => {
+  const logo = db.prepare('SELECT mime, data FROM business_logo WHERE id = 1').get() as
+    | { mime: string; data: Uint8Array }
+    | undefined;
+  if (!logo) {
+    res.status(404).end();
+    return;
+  }
+  res.setHeader('Content-Type', logo.mime);
+  // La dirección cambia con cada logo nuevo (?v=), así que se puede guardar en caché
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  // Permite mostrarlo si la tienda se publica en otro dominio
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  res.end(Buffer.from(logo.data));
+});
+
 const createOrderSchema = z.object({
-  customerId: z.string().optional(),
+  customerId: idString.optional(),
   customerName: z.string().trim().min(1, 'El nombre del cliente es obligatorio.').max(120),
-  customerPhone: z.string().trim().max(40).optional().default(''),
+  customerPhone: phone.optional().default(''),
   source: z.enum(['Tienda Online', 'App / Directo', 'WhatsApp']).optional().default('Tienda Online'),
   deliveryType: z.enum(['domicilio', 'recoger']),
   address: z.string().trim().max(250).optional(),
@@ -132,62 +331,63 @@ const createOrderSchema = z.object({
   items: z
     .array(
       z.object({
-        productId: z.string().min(1),
-        quantity: z.number().int().positive().max(10000),
+        productId: idString,
+        quantity: z.number().int().positive().max(1000),
       })
     )
-    .min(1, 'Debes seleccionar al menos un producto.'),
-  paymentMethod: z.enum(['Efectivo', 'Transferencia', 'Nequi / Daviplata', 'Crédito']).optional().default('Transferencia'),
+    .min(1, 'Debes seleccionar al menos un producto.')
+    .max(40, 'Demasiados productos en un solo pedido.'),
+  paymentMethod: z.enum(PAYMENT_METHODS).optional().default('Transferencia'),
   paid: z.boolean().optional().default(false),
 });
+
+/** Máximo de paquetes por producto en un pedido de la tienda pública (frena pedidos falsos que vacían el stock) */
+const PUBLIC_MAX_QTY = 200;
 
 function createOrderInDb(input: z.infer<typeof createOrderSchema>, isPublic: boolean): Order {
   const config = getConfig();
   const allProducts = getProducts(false);
   const allIngredients = getIngredients();
 
+  if (isPublic && input.deliveryType === 'domicilio' && !input.address?.trim()) {
+    throw new HttpError(400, 'Escribe la dirección para el domicilio.');
+  }
+
+  // Unir productos repetidos en una sola línea
+  const merged = new Map<string, number>();
+  for (const it of input.items) merged.set(it.productId, (merged.get(it.productId) ?? 0) + it.quantity);
+
   const orderItems: OrderItem[] = [];
-  for (const reqItem of input.items) {
-    const prod = allProducts.find((p) => p.id === reqItem.productId);
-    if (!prod) {
-      throw new Error(`Producto no encontrado (${reqItem.productId}).`);
+  for (const [productId, quantity] of merged) {
+    const prod = allProducts.find((p) => p.id === productId);
+    if (!prod || (isPublic && !prod.showInStore)) {
+      throw new HttpError(400, 'Uno de los productos ya no está disponible. Actualiza la página.');
     }
-    if (isPublic && !prod.showInStore) {
-      throw new Error(`El producto "${prod.name}" no está disponible en la tienda.`);
-    }
-    if (isPublic && prod.stock < reqItem.quantity) {
-      throw new Error(`Stock insuficiente para "${prod.name}" (disponible: ${prod.stock}).`);
+    if (isPublic && quantity > PUBLIC_MAX_QTY) {
+      throw new HttpError(400, `Para pedidos de más de ${PUBLIC_MAX_QTY} paquetes de "${prod.name}" escríbenos por WhatsApp.`);
     }
 
     const unitPrice = getEffectivePrice(prod);
     const { totalCost } = calculateProductCost(prod, allIngredients);
-    orderItems.push({
-      productId: prod.id,
-      productName: prod.name,
-      quantity: reqItem.quantity,
-      unitPrice,
-      unitCost: totalCost,
-    });
+    orderItems.push({ productId: prod.id, productName: prod.name, quantity, unitPrice, unitCost: totalCost });
   }
 
   const itemsTotal = orderItems.reduce((acc, i) => acc + i.unitPrice * i.quantity, 0);
   const deliveryFee =
-    input.deliveryType === 'domicilio' && isPublic
-      ? itemsTotal >= config.freeDeliveryFrom
-        ? 0
-        : config.deliveryFee
+    input.deliveryType === 'domicilio' && isPublic && !(config.freeDeliveryFrom > 0 && itemsTotal >= config.freeDeliveryFrom)
+      ? config.deliveryFee
       : 0;
   const total = itemsTotal + deliveryFee;
 
   const today = getTodayISO();
   const time = getCurrentTime();
-  const orderId = `ord-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-  const code = getNextOrderCode();
+  const orderId = newId('ord');
   const paid = isPublic ? false : Boolean(input.paid);
   const source = isPublic ? 'Tienda Online' : input.source;
 
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
+    const code = getNextOrderCode();
     db.prepare(`
       INSERT INTO orders
       (id, code, date, time, customer_id, customer_name, customer_phone, source, delivery_type, address, notes, total, status, paid, payment_method)
@@ -213,13 +413,22 @@ function createOrderInDb(input: z.infer<typeof createOrderSchema>, isPublic: boo
       INSERT INTO order_items (order_id, product_id, product_name, quantity, unit_price, unit_cost)
       VALUES (?, ?, ?, ?, ?, ?)
     `);
-    const decStock = db.prepare(`
-      UPDATE products SET stock = MAX(0, stock - ?) WHERE id = ?
-    `);
+    // Tienda pública: descuento atómico, solo si hay stock suficiente (nunca vende de más)
+    const decStockStrict = db.prepare('UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?');
+    // Panel admin: se permite registrar aunque el inventario no esté al día (no baja de 0)
+    const decStockAdmin = db.prepare('UPDATE products SET stock = MAX(0, stock - ?) WHERE id = ?');
 
     for (const item of orderItems) {
       insItem.run(orderId, item.productId, item.productName, item.quantity, item.unitPrice, item.unitCost);
-      decStock.run(item.quantity, item.productId);
+      if (isPublic) {
+        const r = decStockStrict.run(item.quantity, item.productId, item.quantity);
+        if (Number(r.changes) === 0) {
+          const current = allProducts.find((p) => p.id === item.productId);
+          throw new HttpError(409, `No hay suficiente "${item.productName}" (disponible: ${current?.stock ?? 0}).`);
+        }
+      } else {
+        decStockAdmin.run(item.quantity, item.productId);
+      }
     }
 
     if (paid) {
@@ -228,7 +437,7 @@ function createOrderInDb(input: z.infer<typeof createOrderSchema>, isPublic: boo
         (id, date, time, type, category, description, amount, payment_method, related_order_id, related_customer_id, related_credit_id)
         VALUES (?, ?, ?, 'income', ?, ?, ?, ?, ?, ?, NULL)
       `).run(
-        `tx-${Date.now()}`,
+        newId('tx'),
         today,
         time,
         source === 'Tienda Online' ? 'Pedido Tienda' : 'Venta Directa',
@@ -249,23 +458,31 @@ function createOrderInDb(input: z.infer<typeof createOrderSchema>, isPublic: boo
   return getOrders().find((o) => o.id === orderId)!;
 }
 
-app.post('/api/public/orders', publicOrderLimiter, (req, res) => {
+app.post('/api/public/orders', publicOrderLimiter, publicOrderGlobalLimiter, (req, res) => {
   const parsed = createOrderSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Datos de pedido inválidos.' });
+    res.status(400).json({ error: firstIssue(parsed.error, 'Revisa los datos del pedido.') });
     return;
   }
   try {
     const order = createOrderInDb(parsed.data, true);
-    res.status(201).json({ order, products: getProducts(true) });
+    // El cliente solo recibe su resumen: el pedido interno incluye el costo de producción
+    res.status(201).json({
+      order: {
+        code: order.code,
+        total: order.total,
+        items: order.items.map((i) => ({ productId: i.productId, quantity: i.quantity, unitPrice: i.unitPrice })),
+      },
+      products: getPublicProducts(),
+    });
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'No se pudo crear el pedido.' });
+    sendError(res, err, 'No se pudo crear el pedido. Inténtalo de nuevo.');
   }
 });
 
 /* ==================== PROTECTED ADMIN API ==================== */
 
-app.get('/api/state', requireAuth, (_req, res) => {
+app.get('/api/state', ...admin, (_req, res) => {
   res.json(getFullState());
 });
 
@@ -276,34 +493,35 @@ const productSchema = z.object({
   shortDesc: z.string().trim().max(300).optional().default(''),
   category: z.enum(['Res', 'Premium Angus', 'Pollo', 'Especiales']),
   presentation: z.string().trim().max(120).optional().default(''),
-  unitsPerPack: z.number().int().positive().default(10),
-  stock: z.number().int().min(0).default(0),
-  minStock: z.number().int().min(0).default(10),
-  price: z.number().min(0),
-  offerPrice: z.number().min(0).optional(),
+  unitsPerPack: z.number().int().positive().max(10_000).default(10),
+  stock: z.number().int().min(0).max(1_000_000).default(0),
+  minStock: z.number().int().min(0).max(1_000_000).default(10),
+  price: money,
+  offerPrice: money.optional(),
   isOffer: z.boolean().default(false),
   offerLabel: z.string().trim().max(40).optional(),
   showInStore: z.boolean().default(true),
-  image: z.string().trim().min(1).default('/images/carne-clasica.jpg'),
-  extraProductionCost: z.number().min(0).default(0),
+  image: imageUrl.default('/images/carne-clasica.jpg'),
+  extraProductionCost: money.default(0),
   recipe: z
     .array(
       z.object({
-        ingredientId: z.string().min(1),
-        quantity: z.number().positive(),
+        ingredientId: idString,
+        quantity: z.number().positive().max(100_000),
       })
     )
+    .max(50)
     .default([]),
 });
 
-app.post('/api/products', requireAuth, (req, res) => {
+app.post('/api/products', ...admin, (req, res) => {
   const parsed = productSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Datos de producto inválidos.' });
+    res.status(400).json({ error: firstIssue(parsed.error, 'Datos de producto inválidos.') });
     return;
   }
   const p = parsed.data;
-  const id = `prod-${Date.now()}`;
+  const id = newId('prod');
 
   db.exec('BEGIN');
   try {
@@ -337,22 +555,22 @@ app.post('/api/products', requireAuth, (req, res) => {
     res.status(201).json(getFullState());
   } catch (err) {
     db.exec('ROLLBACK');
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Error guardando producto.' });
+    sendError(res, err, 'No se pudo guardar el producto. Revisa la receta e inténtalo de nuevo.');
   }
 });
 
-app.put('/api/products/:id', requireAuth, (req, res) => {
+app.put('/api/products/:id', ...admin, (req, res) => {
   const id = String(req.params.id);
   const existing = getProducts(false).find((p) => p.id === id);
   if (!existing) {
     res.status(404).json({ error: 'Producto no encontrado.' });
     return;
   }
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
 
-  const merged = { ...existing, ...req.body };
-  const parsed = productSchema.safeParse(merged);
+  const parsed = productSchema.safeParse({ ...existing, ...body });
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Datos inválidos.' });
+    res.status(400).json({ error: firstIssue(parsed.error, 'Datos inválidos.') });
     return;
   }
   const p = parsed.data;
@@ -383,7 +601,7 @@ app.put('/api/products/:id', requireAuth, (req, res) => {
       id
     );
 
-    if (req.body.recipe !== undefined) {
+    if (body.recipe !== undefined) {
       db.prepare('DELETE FROM product_recipes WHERE product_id = ?').run(id);
       const insRec = db.prepare('INSERT OR REPLACE INTO product_recipes (product_id, ingredient_id, quantity) VALUES (?, ?, ?)');
       for (const r of p.recipe) {
@@ -394,23 +612,27 @@ app.put('/api/products/:id', requireAuth, (req, res) => {
     res.json(getFullState());
   } catch (err) {
     db.exec('ROLLBACK');
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Error actualizando producto.' });
+    sendError(res, err, 'No se pudo actualizar el producto.');
   }
 });
 
-app.patch('/api/products/:id/stock', requireAuth, (req, res) => {
-  const delta = Number(req.body?.delta);
-  if (!Number.isFinite(delta)) {
+app.patch('/api/products/:id/stock', ...admin, (req, res) => {
+  const parsed = z.number().int().min(-1_000_000).max(1_000_000).safeParse(req.body?.delta);
+  if (!parsed.success) {
     res.status(400).json({ error: 'Cantidad inválida.' });
     return;
   }
-  db.prepare('UPDATE products SET stock = MAX(0, stock + ?) WHERE id = ?').run(delta, String(req.params.id));
+  db.prepare('UPDATE products SET stock = MAX(0, stock + ?) WHERE id = ?').run(parsed.data, String(req.params.id));
   res.json(getFullState());
 });
 
-app.delete('/api/products/:id', requireAuth, (req, res) => {
-  db.prepare('DELETE FROM products WHERE id = ?').run(String(req.params.id));
-  res.json(getFullState());
+app.delete('/api/products/:id', ...admin, (req, res) => {
+  try {
+    db.prepare('DELETE FROM products WHERE id = ?').run(String(req.params.id));
+    res.json(getFullState());
+  } catch (err) {
+    sendError(res, err, 'No se pudo eliminar el producto.');
+  }
 });
 
 /* --- Ingredients --- */
@@ -419,21 +641,23 @@ const ingredientSchema = z.object({
   name: z.string().trim().min(1).max(120),
   category: z.enum(['Carne', 'Condimentos', 'Empaque', 'Complementos']),
   unit: z.enum(['kg', 'g', 'und', 'lt']),
-  stock: z.number().min(0).default(0),
-  minStock: z.number().min(0).default(5),
-  unitCost: z.number().min(0),
+  stock: z.number().min(0).max(1_000_000).default(0),
+  minStock: z.number().min(0).max(1_000_000).default(5),
+  unitCost: money,
   supplier: z.string().trim().max(120).optional().default('Proveedor General'),
+  recordInCash: z.boolean().optional().default(false),
+  paymentMethod: z.enum(PAYMENT_METHODS).optional().default('Efectivo'),
 });
 
-app.post('/api/ingredients', requireAuth, (req, res) => {
+app.post('/api/ingredients', ...admin, (req, res) => {
   const parsed = ingredientSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Datos de insumo inválidos.' });
+    res.status(400).json({ error: firstIssue(parsed.error, 'Datos de insumo inválidos.') });
     return;
   }
   const ing = parsed.data;
   const today = getTodayISO();
-  const id = `ing-${Date.now()}`;
+  const id = newId('ing');
 
   db.exec('BEGIN');
   try {
@@ -447,7 +671,7 @@ app.post('/api/ingredients', requireAuth, (req, res) => {
         INSERT INTO ingredient_purchases (id, ingredient_id, date, quantity, unit_cost, total_cost, supplier, notes)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
-        `pur-${Date.now()}`,
+        newId('pur'),
         id,
         today,
         ing.stock,
@@ -456,25 +680,34 @@ app.post('/api/ingredients', requireAuth, (req, res) => {
         ing.supplier,
         'Inventario inicial registrado'
       );
+
+      const paidTotal = Math.round(ing.stock * ing.unitCost);
+      if (ing.recordInCash && paidTotal > 0) {
+        db.prepare(`
+          INSERT INTO cash_transactions
+          (id, date, time, type, category, description, amount, payment_method, related_order_id, related_customer_id, related_credit_id)
+          VALUES (?, ?, ?, 'expense', 'Compra Insumos', ?, ?, ?, NULL, NULL, NULL)
+        `).run(newId('tx'), today, getCurrentTime(), `Compra ${ing.stock} ${ing.unit} ${ing.name}`, paidTotal, ing.paymentMethod);
+      }
     }
     db.exec('COMMIT');
     res.status(201).json(getFullState());
   } catch (err) {
     db.exec('ROLLBACK');
-    res.status(400).json({ error: 'Error creando insumo.' });
+    sendError(res, err, 'Error creando insumo.');
   }
 });
 
 const purchaseSchema = z.object({
-  quantity: z.number().positive(),
-  unitCost: z.number().positive(),
+  quantity: z.number().positive().max(1_000_000),
+  unitCost: positiveMoney,
   supplier: z.string().trim().max(120).optional(),
   notes: z.string().trim().max(250).optional(),
   recordInCash: z.boolean().default(true),
-  paymentMethod: z.enum(['Efectivo', 'Transferencia', 'Nequi / Daviplata', 'Crédito']).default('Transferencia'),
+  paymentMethod: z.enum(PAYMENT_METHODS).default('Transferencia'),
 });
 
-app.post('/api/ingredients/:id/purchases', requireAuth, (req, res) => {
+app.post('/api/ingredients/:id/purchases', ...admin, (req, res) => {
   const parsed = purchaseSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Datos de compra inválidos.' });
@@ -497,14 +730,14 @@ app.post('/api/ingredients/:id/purchases', requireAuth, (req, res) => {
   try {
     db.prepare(`
       UPDATE ingredients
-      SET stock = ROUND(stock + ?, 2), unit_cost = ?, supplier = ?, last_updated = ?
+      SET stock = ROUND(stock + ?, 3), unit_cost = ?, supplier = ?, last_updated = ?
       WHERE id = ?
     `).run(quantity, unitCost, finalSupplier, today, id);
 
     db.prepare(`
       INSERT INTO ingredient_purchases (id, ingredient_id, date, quantity, unit_cost, total_cost, supplier, notes)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(`pur-${Date.now()}`, id, today, quantity, unitCost, totalCost, finalSupplier, notes || null);
+    `).run(newId('pur'), id, today, quantity, unitCost, totalCost, finalSupplier, notes || null);
 
     if (recordInCash) {
       db.prepare(`
@@ -512,7 +745,7 @@ app.post('/api/ingredients/:id/purchases', requireAuth, (req, res) => {
         (id, date, time, type, category, description, amount, payment_method, related_order_id, related_customer_id, related_credit_id)
         VALUES (?, ?, ?, 'expense', 'Compra Insumos', ?, ?, ?, NULL, NULL, NULL)
       `).run(
-        `tx-${Date.now()}`,
+        newId('tx'),
         today,
         time,
         `Compra ${quantity} ${target.unit} ${target.name} (${finalSupplier})`,
@@ -522,9 +755,52 @@ app.post('/api/ingredients/:id/purchases', requireAuth, (req, res) => {
     }
     db.exec('COMMIT');
     res.status(201).json(getFullState());
-  } catch {
+  } catch (err) {
     db.exec('ROLLBACK');
-    res.status(400).json({ error: 'Error registrando compra.' });
+    sendError(res, err, 'Error registrando compra.');
+  }
+});
+
+const usageSchema = z.object({
+  quantity: z.number().positive().max(1_000_000),
+  notes: z.string().trim().max(250).optional(),
+});
+
+/** Descontar lo que se usó para producir */
+app.post('/api/ingredients/:id/usage', ...admin, (req, res) => {
+  const parsed = usageSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Escribe cuánto usaste.' });
+    return;
+  }
+  const id = String(req.params.id);
+  const target = getIngredients().find((i) => i.id === id);
+  if (!target) {
+    res.status(404).json({ error: 'Insumo no encontrado.' });
+    return;
+  }
+  const { quantity, notes } = parsed.data;
+  if (quantity > target.stock + 0.0005) {
+    res.status(400).json({ error: `Solo tienes ${target.stock} ${target.unit} de ${target.name}.` });
+    return;
+  }
+
+  db.exec('BEGIN');
+  try {
+    const today = getTodayISO();
+    db.prepare('UPDATE ingredients SET stock = MAX(0, ROUND(stock - ?, 3)), last_updated = ? WHERE id = ?').run(quantity, today, id);
+    db.prepare('INSERT INTO ingredient_usage (id, ingredient_id, date, quantity, notes) VALUES (?, ?, ?, ?, ?)').run(
+      newId('use'),
+      id,
+      today,
+      quantity,
+      notes || null
+    );
+    db.exec('COMMIT');
+    res.status(201).json(getFullState());
+  } catch (err) {
+    db.exec('ROLLBACK');
+    sendError(res, err, 'No se pudo descontar el insumo.');
   }
 });
 
@@ -532,58 +808,62 @@ app.post('/api/ingredients/:id/purchases', requireAuth, (req, res) => {
 
 const txSchema = z.object({
   type: z.enum(['income', 'expense']),
-  category: z.string().min(1),
+  category: z.enum(CASH_CATEGORIES),
   description: z.string().trim().min(1).max(250),
-  amount: z.number().positive(),
-  paymentMethod: z.enum(['Efectivo', 'Transferencia', 'Nequi / Daviplata', 'Crédito']),
-  date: z.string().optional(),
-  time: z.string().optional(),
-  relatedOrderId: z.string().optional(),
-  relatedCustomerId: z.string().optional(),
-  relatedCreditId: z.string().optional(),
+  amount: positiveMoney,
+  paymentMethod: z.enum(PAYMENT_METHODS),
+  date: isoDate.optional(),
+  time: clockTime.optional(),
+  relatedOrderId: idString.optional(),
+  relatedCustomerId: idString.optional(),
+  relatedCreditId: idString.optional(),
 });
 
-app.post('/api/transactions', requireAuth, (req, res) => {
+app.post('/api/transactions', ...admin, (req, res) => {
   const parsed = txSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Datos de movimiento inválidos.' });
     return;
   }
   const tx = parsed.data;
-  db.prepare(`
-    INSERT INTO cash_transactions
-    (id, date, time, type, category, description, amount, payment_method, related_order_id, related_customer_id, related_credit_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    `tx-${Date.now()}`,
-    tx.date || getTodayISO(),
-    tx.time || getCurrentTime(),
-    tx.type,
-    tx.category,
-    tx.description,
-    tx.amount,
-    tx.paymentMethod,
-    tx.relatedOrderId ?? null,
-    tx.relatedCustomerId ?? null,
-    tx.relatedCreditId ?? null
-  );
-  res.status(201).json(getFullState());
+  try {
+    db.prepare(`
+      INSERT INTO cash_transactions
+      (id, date, time, type, category, description, amount, payment_method, related_order_id, related_customer_id, related_credit_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      newId('tx'),
+      tx.date || getTodayISO(),
+      tx.time || getCurrentTime(),
+      tx.type,
+      tx.category,
+      tx.description,
+      tx.amount,
+      tx.paymentMethod,
+      tx.relatedOrderId ?? null,
+      tx.relatedCustomerId ?? null,
+      tx.relatedCreditId ?? null
+    );
+    res.status(201).json(getFullState());
+  } catch (err) {
+    sendError(res, err, 'No se pudo guardar el movimiento.');
+  }
 });
 
-app.delete('/api/transactions/:id', requireAuth, (req, res) => {
+app.delete('/api/transactions/:id', ...admin, (req, res) => {
   db.prepare('DELETE FROM cash_transactions WHERE id = ?').run(String(req.params.id));
   res.json(getFullState());
 });
 
 const quickSaleSchema = z.object({
-  productId: z.string().min(1),
-  quantity: z.number().int().positive(),
-  customerId: z.string().optional(),
-  customerName: z.string().trim().optional().default('Cliente Mostrador'),
-  paymentMethod: z.enum(['Efectivo', 'Transferencia', 'Nequi / Daviplata', 'Crédito']).default('Efectivo'),
+  productId: idString,
+  quantity: z.number().int().positive().max(100_000),
+  customerId: idString.optional(),
+  customerName: z.string().trim().max(120).optional().default('Cliente Mostrador'),
+  paymentMethod: z.enum(PAYMENT_METHODS).default('Efectivo'),
 });
 
-app.post('/api/sales/quick', requireAuth, (req, res) => {
+app.post('/api/sales/quick', ...admin, (req, res) => {
   const parsed = quickSaleSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Datos de venta inválidos.' });
@@ -601,11 +881,11 @@ app.post('/api/sales/quick', requireAuth, (req, res) => {
   const total = unitPrice * quantity;
   const today = getTodayISO();
   const time = getCurrentTime();
-  const orderId = `ord-${Date.now()}`;
-  const code = getNextOrderCode();
+  const orderId = newId('ord');
 
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
+    const code = getNextOrderCode();
     db.prepare(`
       INSERT INTO orders
       (id, code, date, time, customer_id, customer_name, customer_phone, source, delivery_type, address, notes, total, status, paid, payment_method)
@@ -624,7 +904,7 @@ app.post('/api/sales/quick', requireAuth, (req, res) => {
       (id, date, time, type, category, description, amount, payment_method, related_order_id, related_customer_id, related_credit_id)
       VALUES (?, ?, ?, 'income', 'Venta Directa', ?, ?, ?, ?, ?, NULL)
     `).run(
-      `tx-${Date.now()}`,
+      newId('tx'),
       today,
       time,
       `Venta rápida ${code} — ${quantity}x ${prod.name} (${customerName || 'Mostrador'})`,
@@ -635,29 +915,29 @@ app.post('/api/sales/quick', requireAuth, (req, res) => {
     );
     db.exec('COMMIT');
     res.status(201).json(getFullState());
-  } catch {
+  } catch (err) {
     db.exec('ROLLBACK');
-    res.status(400).json({ error: 'Error registrando venta rápida.' });
+    sendError(res, err, 'Error registrando venta rápida.');
   }
 });
 
 /* --- Orders (Admin) --- */
 
-app.post('/api/orders', requireAuth, (req, res) => {
+app.post('/api/orders', ...admin, (req, res) => {
   const parsed = createOrderSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Datos de pedido inválidos.' });
+    res.status(400).json({ error: firstIssue(parsed.error, 'Datos de pedido inválidos.') });
     return;
   }
   try {
     const order = createOrderInDb(parsed.data, false);
     res.status(201).json({ order, state: getFullState() });
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Error creando pedido.' });
+    sendError(res, err, 'Error creando pedido.');
   }
 });
 
-app.patch('/api/orders/:id/status', requireAuth, (req, res) => {
+app.patch('/api/orders/:id/status', ...admin, (req, res) => {
   const status = z
     .enum(['Pendiente', 'En Preparación', 'En Camino', 'Entregado', 'Cancelado'])
     .safeParse(req.body?.status);
@@ -665,14 +945,49 @@ app.patch('/api/orders/:id/status', requireAuth, (req, res) => {
     res.status(400).json({ error: 'Estado inválido.' });
     return;
   }
-  db.prepare('UPDATE orders SET status = ? WHERE id = ?').run(status.data, String(req.params.id));
-  res.json(getFullState());
+  const id = String(req.params.id);
+  const target = db.prepare('SELECT status, paid FROM orders WHERE id = ?').get(id) as
+    | { status: string; paid: number }
+    | undefined;
+  if (!target) {
+    res.status(404).json({ error: 'Pedido no encontrado.' });
+    return;
+  }
+  if (target.status === status.data) {
+    res.json(getFullState());
+    return;
+  }
+  if (target.status === 'Cancelado') {
+    res.status(400).json({ error: 'Este pedido ya fue cancelado. Si lo necesitas, créalo de nuevo.' });
+    return;
+  }
+
+  if (status.data === 'Cancelado' && (target.paid || target.status === 'Entregado')) {
+    res.status(400).json({ error: 'No se puede cancelar un pedido ya cobrado o entregado.' });
+    return;
+  }
+
+  db.exec('BEGIN');
+  try {
+    db.prepare('UPDATE orders SET status = ? WHERE id = ?').run(status.data, id);
+    if (status.data === 'Cancelado') {
+      // Al cancelar, los paquetes vuelven al inventario (así un pedido falso no deja el stock vacío)
+      db.prepare(`
+        UPDATE products SET stock = stock + COALESCE(
+          (SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = ? AND oi.product_id = products.id), 0)
+        WHERE id IN (SELECT product_id FROM order_items WHERE order_id = ?)
+      `).run(id, id);
+    }
+    db.exec('COMMIT');
+    res.json(getFullState());
+  } catch (err) {
+    db.exec('ROLLBACK');
+    sendError(res, err, 'No se pudo cambiar el estado del pedido.');
+  }
 });
 
-app.post('/api/orders/:id/pay', requireAuth, (req, res) => {
-  const pm = z
-    .enum(['Efectivo', 'Transferencia', 'Nequi / Daviplata', 'Crédito'])
-    .safeParse(req.body?.paymentMethod);
+app.post('/api/orders/:id/pay', ...admin, (req, res) => {
+  const pm = z.enum(PAYMENT_METHODS).safeParse(req.body?.paymentMethod);
   if (!pm.success) {
     res.status(400).json({ error: 'Medio de pago inválido.' });
     return;
@@ -683,6 +998,10 @@ app.post('/api/orders/:id/pay', requireAuth, (req, res) => {
     res.status(404).json({ error: 'Pedido no encontrado.' });
     return;
   }
+  if (target.status === 'Cancelado') {
+    res.status(400).json({ error: 'No se puede cobrar un pedido cancelado.' });
+    return;
+  }
   if (target.paid) {
     res.json(getFullState());
     return;
@@ -690,27 +1009,29 @@ app.post('/api/orders/:id/pay', requireAuth, (req, res) => {
 
   db.exec('BEGIN');
   try {
-    db.prepare('UPDATE orders SET paid = 1, payment_method = ? WHERE id = ?').run(pm.data, id);
-    db.prepare(`
-      INSERT INTO cash_transactions
-      (id, date, time, type, category, description, amount, payment_method, related_order_id, related_customer_id, related_credit_id)
-      VALUES (?, ?, ?, 'income', ?, ?, ?, ?, ?, ?, NULL)
-    `).run(
-      `tx-${Date.now()}`,
-      getTodayISO(),
-      getCurrentTime(),
-      target.source === 'Tienda Online' ? 'Pedido Tienda' : 'Venta Directa',
-      `Pago pedido #${target.code} — ${target.customerName}`,
-      target.total,
-      pm.data,
-      target.id,
-      target.customerId ?? null
-    );
+    const upd = db.prepare('UPDATE orders SET paid = 1, payment_method = ? WHERE id = ? AND paid = 0').run(pm.data, id);
+    if (Number(upd.changes) === 1) {
+      db.prepare(`
+        INSERT INTO cash_transactions
+        (id, date, time, type, category, description, amount, payment_method, related_order_id, related_customer_id, related_credit_id)
+        VALUES (?, ?, ?, 'income', ?, ?, ?, ?, ?, ?, NULL)
+      `).run(
+        newId('tx'),
+        getTodayISO(),
+        getCurrentTime(),
+        target.source === 'Tienda Online' ? 'Pedido Tienda' : 'Venta Directa',
+        `Pago pedido #${target.code} — ${target.customerName}`,
+        target.total,
+        pm.data,
+        target.id,
+        target.customerId ?? null
+      );
+    }
     db.exec('COMMIT');
     res.json(getFullState());
-  } catch {
+  } catch (err) {
     db.exec('ROLLBACK');
-    res.status(400).json({ error: 'Error registrando cobro.' });
+    sendError(res, err, 'Error registrando cobro.');
   }
 });
 
@@ -720,42 +1041,46 @@ const customerSchema = z.object({
   name: z.string().trim().min(1).max(120),
   type: z.enum(['Restaurante', 'Hamburguesería', 'Distribuidor', 'Particular']),
   contactName: z.string().trim().max(120).optional().default(''),
-  phone: z.string().trim().max(40).optional().default(''),
+  phone: phone.optional().default(''),
   address: z.string().trim().max(250).optional().default(''),
-  weeklyTargetPacks: z.number().int().min(0).default(10),
-  favoriteProductId: z.string().optional(),
+  weeklyTargetPacks: z.number().int().min(0).max(100_000).default(10),
+  favoriteProductId: idString.optional(),
   isStar: z.boolean().default(false),
   notes: z.string().trim().max(300).optional(),
 });
 
-app.post('/api/customers', requireAuth, (req, res) => {
+app.post('/api/customers', ...admin, (req, res) => {
   const parsed = customerSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Datos de cliente inválidos.' });
+    res.status(400).json({ error: firstIssue(parsed.error, 'Datos de cliente inválidos.') });
     return;
   }
   const c = parsed.data;
-  db.prepare(`
-    INSERT INTO customers
-    (id, name, type, contact_name, phone, address, weekly_target_packs, favorite_product_id, is_star, notes, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    `cli-${Date.now()}`,
-    c.name,
-    c.type,
-    c.contactName || c.name,
-    c.phone,
-    c.address,
-    c.weeklyTargetPacks,
-    c.favoriteProductId ?? null,
-    c.isStar ? 1 : 0,
-    c.notes ?? null,
-    getTodayISO()
-  );
-  res.status(201).json(getFullState());
+  try {
+    db.prepare(`
+      INSERT INTO customers
+      (id, name, type, contact_name, phone, address, weekly_target_packs, favorite_product_id, is_star, notes, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      newId('cli'),
+      c.name,
+      c.type,
+      c.contactName || c.name,
+      c.phone,
+      c.address,
+      c.weeklyTargetPacks,
+      c.favoriteProductId ?? null,
+      c.isStar ? 1 : 0,
+      c.notes ?? null,
+      getTodayISO()
+    );
+    res.status(201).json(getFullState());
+  } catch (err) {
+    sendError(res, err, 'No se pudo guardar el cliente.');
+  }
 });
 
-app.patch('/api/customers/:id/star', requireAuth, (req, res) => {
+app.patch('/api/customers/:id/star', ...admin, (req, res) => {
   db.prepare('UPDATE customers SET is_star = CASE WHEN is_star = 1 THEN 0 ELSE 1 END WHERE id = ?').run(
     String(req.params.id)
   );
@@ -764,22 +1089,26 @@ app.patch('/api/customers/:id/star', requireAuth, (req, res) => {
 
 /* --- Credits --- */
 
-const creditSchema = z.object({
-  name: z.string().trim().min(1).max(120),
-  lender: z.string().trim().min(1).max(120),
-  category: z.enum(['Banco', 'Proveedor', 'Préstamo Privado', 'Maquinaria']),
-  initialAmount: z.number().positive(),
-  remainingBalance: z.number().min(0),
-  monthlyInterestRate: z.number().min(0).max(50),
-  monthlyInstallment: z.number().positive(),
-  dueDay: z.number().int().min(1).max(31),
-  startDate: z.string().optional(),
-});
+const creditSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    lender: z.string().trim().min(1).max(120),
+    category: z.enum(['Banco', 'Proveedor', 'Préstamo Privado', 'Maquinaria']),
+    initialAmount: positiveMoney,
+    remainingBalance: money,
+    monthlyInterestRate: z.number().min(0).max(50),
+    monthlyInstallment: positiveMoney,
+    dueDay: z.number().int().min(1).max(31),
+    startDate: isoDate.optional(),
+  })
+  .refine((c) => c.remainingBalance <= c.initialAmount, {
+    message: 'Lo que falta por pagar no puede ser mayor que el valor del préstamo.',
+  });
 
-app.post('/api/credits', requireAuth, (req, res) => {
+app.post('/api/credits', ...admin, (req, res) => {
   const parsed = creditSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Datos de crédito inválidos.' });
+    res.status(400).json({ error: firstIssue(parsed.error, 'Datos de crédito inválidos.') });
     return;
   }
   const c = parsed.data;
@@ -788,7 +1117,7 @@ app.post('/api/credits', requireAuth, (req, res) => {
     (id, name, lender, category, initial_amount, remaining_balance, monthly_interest_rate, monthly_installment, due_day, start_date)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
-    `cred-${Date.now()}`,
+    newId('cred'),
     c.name,
     c.lender,
     c.category,
@@ -803,13 +1132,13 @@ app.post('/api/credits', requireAuth, (req, res) => {
 });
 
 const payCreditSchema = z.object({
-  amount: z.number().positive(),
+  amount: positiveMoney,
   type: z.enum(['Cuota Regular', 'Abono a Capital']),
   recordInCash: z.boolean().default(true),
-  paymentMethod: z.enum(['Efectivo', 'Transferencia', 'Nequi / Daviplata', 'Crédito']).default('Transferencia'),
+  paymentMethod: z.enum(PAYMENT_METHODS).default('Transferencia'),
 });
 
-app.post('/api/credits/:id/pay', requireAuth, (req, res) => {
+app.post('/api/credits/:id/pay', ...admin, (req, res) => {
   const parsed = payCreditSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Datos de pago inválidos.' });
@@ -827,9 +1156,15 @@ app.post('/api/credits/:id/pay', requireAuth, (req, res) => {
     return;
   }
 
-  const { amount, type, recordInCash, paymentMethod } = parsed.data;
+  const { type, recordInCash, paymentMethod } = parsed.data;
   const interestPart =
     type === 'Cuota Regular' ? Math.round(target.remaining_balance * (target.monthly_interest_rate / 100)) : 0;
+  if (target.remaining_balance <= 0) {
+    res.status(400).json({ error: 'Esta deuda ya está pagada.' });
+    return;
+  }
+  // Si escriben de más, solo se registra lo que falta (saldo + interés del mes)
+  const amount = Math.min(parsed.data.amount, target.remaining_balance + interestPart);
   const principalReduction = Math.max(0, amount - interestPart);
   const newBalance = Math.max(0, target.remaining_balance - principalReduction);
   const today = getTodayISO();
@@ -838,7 +1173,7 @@ app.post('/api/credits/:id/pay', requireAuth, (req, res) => {
   try {
     db.prepare('UPDATE credits SET remaining_balance = ? WHERE id = ?').run(newBalance, id);
     db.prepare('INSERT INTO credit_payments (id, credit_id, date, amount, type) VALUES (?, ?, ?, ?, ?)').run(
-      `cp-${Date.now()}`,
+      newId('cp'),
       id,
       today,
       amount,
@@ -849,48 +1184,100 @@ app.post('/api/credits/:id/pay', requireAuth, (req, res) => {
         INSERT INTO cash_transactions
         (id, date, time, type, category, description, amount, payment_method, related_order_id, related_customer_id, related_credit_id)
         VALUES (?, ?, ?, 'expense', 'Pago Crédito', ?, ?, ?, NULL, NULL, ?)
-      `).run(
-        `tx-${Date.now()}`,
-        today,
-        getCurrentTime(),
-        `${type} — ${target.name} (${target.lender})`,
-        amount,
-        paymentMethod,
-        id
-      );
+      `).run(newId('tx'), today, getCurrentTime(), `${type} — ${target.name} (${target.lender})`, amount, paymentMethod, id);
     }
     db.exec('COMMIT');
     res.json(getFullState());
-  } catch {
+  } catch (err) {
     db.exec('ROLLBACK');
-    res.status(400).json({ error: 'Error registrando pago de crédito.' });
+    sendError(res, err, 'Error registrando pago de crédito.');
   }
 });
 
-/* --- Config, Roadmap & Demo Reset --- */
+/* --- Config & Roadmap --- */
 
-app.patch('/api/config', requireAuth, (req, res) => {
-  const current = getConfig();
-  const next = { ...current, ...req.body };
+const configSchema = z
+  .object({
+    businessName: z.string().trim().min(1).max(80),
+    systemBrand: z.string().trim().min(1).max(80),
+    whatsappNumber: z
+      .string()
+      .transform((v) => v.replace(/[\s()+-]/g, ''))
+      .pipe(z.string().regex(/^\d{7,15}$/, 'El número de WhatsApp debe tener solo dígitos (con indicativo, ej. 573001234567).')),
+    pickupAddress: z.string().trim().min(1).max(200),
+    storeSlogan: z.string().trim().max(200),
+    deliveryFee: z.number().int().min(0).max(10_000_000),
+    freeDeliveryFrom: z.number().int().min(0).max(10_000_000_000),
+  })
+  .partial()
+  .strict();
+
+app.patch('/api/config', ...admin, (req, res) => {
+  const parsed = configSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: firstIssue(parsed.error, 'Revisa los datos del negocio.') });
+    return;
+  }
+  const next = { ...getConfig(), ...parsed.data };
   db.prepare(`
     UPDATE business_config
     SET business_name = ?, system_brand = ?, whatsapp_number = ?, pickup_address = ?,
         store_slogan = ?, delivery_fee = ?, free_delivery_from = ?
     WHERE id = 1
   `).run(
-    String(next.businessName),
-    String(next.systemBrand),
-    String(next.whatsappNumber),
-    String(next.pickupAddress),
-    String(next.storeSlogan),
-    Number(next.deliveryFee),
-    Number(next.freeDeliveryFrom)
+    next.businessName,
+    next.systemBrand,
+    next.whatsappNumber,
+    next.pickupAddress,
+    next.storeSlogan,
+    next.deliveryFee,
+    next.freeDeliveryFrom
   );
   res.json(getFullState());
 });
 
-app.post('/api/roadmap/:featureId/toggle', requireAuth, (req, res) => {
-  const featureId = String(req.params.featureId);
+const LOGO_MAX_BYTES = 700 * 1024;
+const LOGO_SIGNATURES: Record<string, (b: Buffer) => boolean> = {
+  'image/png': (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+  'image/jpeg': (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  'image/webp': (b) => b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP',
+};
+
+app.put(LOGO_PATH, ...admin, express.json({ limit: '1mb' }), (req, res) => {
+  const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(String(req.body?.dataUrl ?? ''));
+  const data = match ? Buffer.from(match[2], 'base64') : null;
+  // Se revisan los primeros bytes: no basta con que el nombre diga que es una imagen
+  if (!match || !data || !LOGO_SIGNATURES[match[1]](data)) {
+    res.status(400).json({ error: 'Elige una foto válida (PNG, JPG o WEBP).' });
+    return;
+  }
+  if (data.length > LOGO_MAX_BYTES) {
+    res.status(413).json({ error: 'La foto es demasiado pesada. Elige una más pequeña.' });
+    return;
+  }
+  db.prepare('INSERT OR REPLACE INTO business_logo (id, mime, data, version) VALUES (1, ?, ?, ?)').run(
+    match[1],
+    data,
+    String(Date.now())
+  );
+  res.json(getFullState());
+});
+
+app.delete(LOGO_PATH, ...admin, (_req, res) => {
+  db.prepare('DELETE FROM business_logo WHERE id = 1').run();
+  res.json(getFullState());
+});
+
+app.post('/api/roadmap/:featureId/toggle', ...admin, (req, res) => {
+  const parsed = z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,60}$/)
+    .safeParse(String(req.params.featureId));
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Novedad inválida.' });
+    return;
+  }
+  const featureId = parsed.data;
   const exists = db.prepare('SELECT 1 FROM roadmap_votes WHERE feature_id = ?').get(featureId);
   if (exists) {
     db.prepare('DELETE FROM roadmap_votes WHERE feature_id = ?').run(featureId);
@@ -900,25 +1287,59 @@ app.post('/api/roadmap/:featureId/toggle', requireAuth, (req, res) => {
   res.json(getFullState());
 });
 
-app.post('/api/reset-demo', requireAuth, (_req, res) => {
-  seedBusinessData(true);
-  res.json(getFullState());
+/* ==================== FALLBACKS & ERRORS ==================== */
+
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'Ruta no encontrada.' });
 });
 
 /* ==================== PRODUCTION STATIC FRONTEND ==================== */
 
 const distDir = path.resolve(process.env.FRONTEND_DIST || path.join(process.cwd(), '..', 'frontend', 'dist'));
 if (fs.existsSync(distDir)) {
-  app.use(express.static(distDir));
-  app.get('/{*splat}', (req, res, next) => {
-    if (req.path.startsWith('/api')) {
-      next();
-      return;
-    }
+  app.use('/assets', express.static(path.join(distDir, 'assets'), { immutable: true, maxAge: '1y', fallthrough: false }));
+  // Las páginas HTML se revisan siempre: tras actualizar el sistema nadie queda con una versión vieja
+  app.use(
+    express.static(distDir, {
+      maxAge: '1h',
+      dotfiles: 'ignore',
+      setHeaders: (res, file) => {
+        if (file.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
+      },
+    })
+  );
+  // El sistema vive en /panel/ y la tienda en la raíz: son dos aplicaciones distintas
+  app.get(['/panel', '/panel/{*splat}'], (_req, res) => {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.sendFile(path.join(distDir, 'panel', 'index.html'));
+  });
+  app.get('/{*splat}', (_req, res) => {
     res.sendFile(path.join(distDir, 'index.html'));
   });
 }
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`[PrimeCore API] Servidor listo en http://localhost:${PORT} (SQLite persistente)`);
+// Manejador final: JSON mal formado, cuerpo muy grande o errores inesperados, sin filtrar detalles internos
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  const e = err as { type?: string; status?: number };
+  if (e?.type === 'entity.parse.failed') {
+    res.status(400).json({ error: 'Datos enviados con formato inválido.' });
+    return;
+  }
+  if (e?.type === 'entity.too.large') {
+    res.status(413).json({ error: 'Los datos enviados son demasiado grandes.' });
+    return;
+  }
+  if (e?.status === 404) {
+    res.status(404).end();
+    return;
+  }
+  console.error('[API] Error no controlado:', err);
+  res.status(500).json({ error: 'Ocurrió un error inesperado. Inténtalo de nuevo.' });
+});
+
+app.listen(PORT, HOST, () => {
+  console.log(`[PrimeCore API] Servidor listo en http://localhost:${PORT} (${IS_PRODUCTION ? 'producción' : 'desarrollo'})`);
+  if (IS_PRODUCTION && !process.env.TRUST_PROXY) {
+    console.warn('[PrimeCore API] Aviso: si usas un hosting con proxy, define TRUST_PROXY=1 para que los límites de intentos funcionen por cliente.');
+  }
 });

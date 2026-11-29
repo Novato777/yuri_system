@@ -1,6 +1,6 @@
 # PrimeCore — Sistema Integral de Gestión Cárnica, Finanzas y Tienda Online
 
-**PrimeCore** es una aplicación web **Full-Stack** (Frontend React + Backend API REST + SQLite + autenticación JWT) para fábricas de carnes de hamburguesa (configurada para **Fábrica de Carnes Yuri**). Reemplaza el control en papel con control real del negocio: costos de producción por receta, caja, pedidos, clientes estrella, finanzas, créditos, pronóstico y una **Tienda Online pública** que registra pedidos y los envía por WhatsApp.
+**PrimeCore** es una aplicación web **Full-Stack** (Frontend React + Backend API REST + SQLite + autenticación JWT) para fábricas de carnes de hamburguesa. Reemplaza el control en papel con control real del negocio: costos de producción por receta, caja, pedidos, clientes estrella, finanzas, créditos, pronóstico y una **Tienda Online pública** que registra pedidos y los envía por WhatsApp.
 
 El proyecto está dividido en **dos aplicaciones independientes**, cada una con su propio `package.json`, para desplegarlas por separado.
 
@@ -24,14 +24,23 @@ Sistema_Yuri/
 5. **Clientes Estrella:** volumen semanal/mensual por cliente y recordatorios por WhatsApp.
 6. **Ganancias y Créditos:** estado de resultados, punto de equilibrio y simulador de abonos extra a capital.
 7. **Pronóstico:** ventas del próximo mes e insumos a comprar según recetas y stock.
-8. **Tienda Online (`#tienda`):** pública, sin login; carrito, domicilio o recoger en punto y mensaje preescrito a WhatsApp.
+8. **Tienda Online (`/`):** aplicación aparte, pública y sin login; logo y datos del negocio, carrito, domicilio o recoger en punto y mensaje a WhatsApp.
 9. **Novedades:** hoja de ruta de futuras mejoras.
+10. **Apoyo:** explicación sencilla de cada módulo.
+
+El sistema administrativo vive en **`/panel/`**. La tienda no tiene enlaces hacia él ni carga su código.
 
 ## Seguridad
 
-- Panel administrativo protegido con login (`bcryptjs` + JWT).
-- La tienda pública nunca expone recetas, costos ni finanzas; el servidor recalcula precios, valida stock y lo descuenta de forma transaccional.
-- Validación con Zod, cabeceras Helmet, rate limiting en login y pedidos públicos, y CORS configurable.
+- **Sesiones:** login con `bcryptjs` + JWT (HS256, 7 días). Cambiar la contraseña **cierra la sesión en todos los demás equipos**.
+- **Sin usuarios ni contraseñas por defecto:** el sistema arranca vacío. En producción el servidor no arranca sin `JWT_SECRET`.
+- **Roles separados:** el super administrador solo gestiona usuarios (no ve datos del negocio) y su sesión dura 30 minutos.
+- **Fuerza bruta:** límite de intentos por IP y bloqueo de 15 min por usuario tras 5 contraseñas erradas.
+- **Tienda pública:** nunca expone recetas, costos ni finanzas; el servidor recalcula precios, descuenta el stock de forma atómica (nunca vende de más), limita cantidades por pedido y pedidos por hora. Cancelar un pedido devuelve los paquetes al inventario.
+- **Validación:** todos los datos de entrada pasan por Zod (montos, fechas, categorías, teléfonos, imágenes, configuración).
+- **Navegador:** cabeceras Helmet con Content-Security-Policy estricta, `frame-ancestors 'none'` y CORS cerrado por defecto.
+- **Errores:** nunca se envían detalles internos al navegador.
+- **Datos:** la base SQLite y la clave local viven en `backend/data/`, excluida de git. Haz copias de seguridad de esa carpeta.
 
 ---
 
@@ -41,13 +50,16 @@ Sistema_Yuri/
 backend/
 ├── package.json
 ├── tsconfig.json
-├── .env.example              # PORT, JWT_SECRET, DB_PATH, CORS_ORIGIN, ADMIN_INITIAL_PASSWORD
+├── .env.example              # PORT, JWT_SECRET, DB_PATH, CORS_ORIGIN, TRUST_PROXY
 ├── data/                     # Base SQLite (primecore.db, ignorada en Git)
 └── src/
     ├── index.ts              # Rutas API públicas y protegidas
-    ├── db.ts                 # Esquema (13 tablas), seed y consultas
-    ├── auth.ts               # JWT y rate limiter
-    └── shared/               # types, seedData y calculations (copia propia: el backend no depende del frontend)
+    ├── db.ts                 # Esquema y consultas
+    ├── auth.ts               # JWT, roles y rate limiter
+    ├── superadmin.ts         # Gestión de usuarios
+    ├── users.ts              # Reglas de credenciales
+    ├── scripts/              # create-superadmin
+    └── shared/               # types y calculations (copia propia: el backend no depende del frontend)
 
 frontend/
 ├── package.json
@@ -56,15 +68,16 @@ frontend/
 ├── index.html
 ├── public/images/            # Fotos de productos
 └── src/
-    ├── App.tsx  main.tsx  index.css
+    ├── App.tsx  main.tsx  index.css   # Sistema (entra por panel/index.html)
+    ├── store/                # Tienda pública (entra por index.html)
     ├── services/api.ts       # Cliente HTTP con JWT (usa VITE_API_URL)
     ├── context/StoreContext.tsx
     ├── components/           # layout/ y ui/
-    ├── pages/                # Login + 9 módulos
-    ├── types/  data/  utils/
+    ├── pages/                # Login + módulos del sistema
+    ├── types/  utils/
 ```
 
-> `backend/src/shared/*` y `frontend/src/{types,data,utils}` contienen el mismo modelo de dominio. Si cambias un tipo o una fórmula, actualiza ambas copias.
+> `backend/src/shared/*` y `frontend/src/{types,utils}` contienen el mismo modelo de dominio. Si cambias un tipo o una fórmula, actualiza ambas copias.
 
 ---
 
@@ -79,10 +92,38 @@ npm run install:all     # instala backend, frontend y raíz
 npm run dev             # levanta API (4000) y web (5173) juntos
 ```
 
-- Panel: http://localhost:5173/  ·  Tienda: http://localhost:5173/#tienda  ·  API: http://localhost:4000/api/health
-- Acceso inicial: usuario `admin`, contraseña `yuri2026` (cámbiala con `ADMIN_INITIAL_PASSWORD` antes del primer arranque o con `POST /api/auth/change-password`).
+- Tienda: http://localhost:5173/  ·  Panel: http://localhost:5173/panel/  ·  API: http://localhost:4000/api/health
 
 También se puede trabajar cada app por separado: `npm run dev --prefix backend` y `npm run dev --prefix frontend`.
+
+---
+
+## Primer ingreso: super administrador y usuarios
+
+El sistema no trae usuarios, contraseñas ni datos de ejemplo.
+
+1. **Crea el super administrador** en una terminal interactiva (PowerShell o la de VS Code):
+
+   ```bash
+   npm run superadmin
+   ```
+
+   Tú eliges el usuario y la contraseña (o dejas que genere una aleatoria). No quedan escritos en ningún archivo; solo se guarda su versión cifrada. Guárdalos en un gestor de contraseñas. Si los olvidas, ejecuta el comando otra vez para reemplazarlos.
+
+2. Abre `/panel/` y, en la pantalla de inicio de sesión, **haz doble clic (o doble toque) en el logo**.
+3. Entra como super administrador y **crea a la persona** que usará el sistema. Se genera una contraseña temporal que se muestra una sola vez.
+4. Esa persona entra por el inicio de sesión normal, crea su propia contraseña y completa **Datos de mi negocio** (WhatsApp, dirección y domicilio).
+
+> El doble clic solo oculta la entrada de la vista; la protección real es la contraseña del super administrador.
+
+### Datos de demostración (opcional)
+
+Para mostrar cómo funciona cada módulo con información ficticia:
+
+```bash
+npm run demo              # carga los datos de ejemplo
+npm run demo -- --borrar  # quita solo los de ejemplo, antes de empezar a usarlo de verdad
+```
 
 ---
 
@@ -97,7 +138,16 @@ npm install
 npm start
 ```
 
-Variables: `PORT`, `JWT_SECRET` (obligatoria, larga y aleatoria), `ADMIN_INITIAL_PASSWORD`, `DB_PATH` (apuntando a un **volumen persistente**), `CORS_ORIGIN` (URL del frontend, p. ej. `https://tutienda.com`).
+Variables (ver `backend/.env.example`):
+
+| Variable | ¿Obligatoria? | Para qué |
+|---|---|---|
+| `JWT_SECRET` | **Sí** (el servidor no arranca sin ella) | Clave aleatoria de 32+ caracteres para firmar sesiones |
+| `DB_PATH` | Recomendada | Ruta en un **volumen persistente** con copias de seguridad |
+| `CORS_ORIGIN` | Solo si el frontend está en otro dominio | Ej. `https://tutienda.com` (nunca `*`) |
+| `TRUST_PROXY` | Si hay proxy/hosting delante | `1` para que el límite de intentos funcione por cliente |
+
+`npm start` arranca en **modo producción** (exige `JWT_SECRET`). Usa siempre **HTTPS** en el dominio público.
 
 **Frontend** (Vercel, Netlify, Cloudflare Pages...), carpeta raíz `frontend/`:
 
@@ -106,7 +156,7 @@ npm install
 npm run build        # genera frontend/dist
 ```
 
-Variable de build: `VITE_API_URL=https://api.tudominio.com` (URL del backend, sin `/` final). Configura la redirección SPA a `index.html`.
+Variable de build: `VITE_API_URL=https://api.tudominio.com` (URL del backend, sin `/` final). Configura las redirecciones: `/panel/*` → `/panel/index.html` y el resto → `/index.html`. No guardes en caché los archivos `.html`.
 
 ### Opción B — Un solo servidor
 
@@ -115,4 +165,8 @@ npm run build        # compila el frontend
 npm start            # el backend sirve la API y frontend/dist
 ```
 
+En el servidor, crea el super administrador una vez con `npm run superadmin` (con el mismo `DB_PATH` que usa la aplicación).
+
 Usa `FRONTEND_DIST` si la carpeta compilada está en otra ruta.
+
+> **Si despliegas el frontend por separado** (Opción A), configura en ese hosting las mismas cabeceras de seguridad (CSP, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`), porque en ese caso no las envía el backend.

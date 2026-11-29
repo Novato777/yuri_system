@@ -11,8 +11,7 @@ import {
   PaymentMethod,
   Product,
 } from '../types';
-import { INITIAL_CONFIG } from '../data/seedData';
-import { apiRequest, getAuthToken, setAuthToken } from '../services/api';
+import { apiRequest, getAuthToken, setAuthToken, UNAUTHORIZED_EVENT } from '../services/api';
 
 export interface AuthUser {
   userId: string;
@@ -37,6 +36,8 @@ interface StoreContextValue extends AppState {
   user: AuthUser | null;
   authReady: boolean;
   syncError: string | null;
+  /** true cuando el usuario aún usa la contraseña inicial y debe cambiarla antes de continuar */
+  mustChangePassword: boolean;
   login: (username: string, password: string) => Promise<void>;
   logout: () => void;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
@@ -49,7 +50,13 @@ interface StoreContextValue extends AppState {
   adjustProductStock: (id: string, delta: number) => Promise<void>;
 
   // Inventory - Ingredients
-  addIngredient: (ingredient: Omit<Ingredient, 'id' | 'lastUpdated' | 'purchaseHistory'>) => Promise<void>;
+  addIngredient: (
+    ingredient: Omit<Ingredient, 'id' | 'lastUpdated' | 'purchaseHistory' | 'usageHistory'> & {
+      recordInCash?: boolean;
+      paymentMethod?: PaymentMethod;
+    }
+  ) => Promise<void>;
+  consumeIngredient: (params: { ingredientId: string; quantity: number; notes?: string }) => Promise<void>;
   registerIngredientPurchase: (params: {
     ingredientId: string;
     quantity: number;
@@ -106,12 +113,22 @@ interface StoreContextValue extends AppState {
 
   // Config & Utilities
   updateConfig: (updates: Partial<BusinessConfig>) => Promise<void>;
+  uploadLogo: (dataUrl: string) => Promise<void>;
+  removeLogo: () => Promise<void>;
   toggleRoadmapVote: (featureId: string) => Promise<void>;
-  resetDemoData: () => Promise<void>;
 }
 
 const emptyState: AppState = {
-  config: INITIAL_CONFIG,
+  config: {
+    businessName: 'Mi negocio',
+    systemBrand: 'Mi Fábrica',
+    whatsappNumber: '',
+    pickupAddress: '',
+    storeSlogan: '',
+    deliveryFee: 0,
+    freeDeliveryFrom: 0,
+    logoVersion: '',
+  },
   ingredients: [],
   products: [],
   transactions: [],
@@ -128,15 +145,24 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [mustChangePassword, setMustChangePassword] = useState(false);
+
+  // Si el servidor cierra la sesión (token vencido o contraseña cambiada en otro equipo), volver al login
+  useEffect(() => {
+    const onUnauthorized = () => {
+      setUser(null);
+      setMustChangePassword(false);
+      setState(emptyState);
+    };
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+  }, []);
 
   const loadPublicStore = useCallback(async () => {
     try {
-      const data = await apiRequest<{ config: BusinessConfig; products: Product[] }>('/api/public/store');
-      setState((prev) => ({
-        ...prev,
-        config: data.config,
-        products: data.products,
-      }));
+      // Antes de entrar solo se necesita el nombre y el logo para la pantalla de ingreso
+      const data = await apiRequest<{ config: Partial<BusinessConfig> }>('/api/public/store');
+      setState((prev) => ({ ...prev, config: { ...prev.config, ...data.config } }));
       setSyncError(null);
     } catch (err) {
       setSyncError(err instanceof Error ? err.message : 'Sin conexión con el servidor');
@@ -169,12 +195,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const token = getAuthToken();
       if (token) {
         try {
-          const me = await apiRequest<{ user: AuthUser }>('/api/auth/me');
-          const full = await apiRequest<AppState>('/api/state');
-          if (!active) return;
-          setUser(me.user);
-          setState(full);
-          setSyncError(null);
+          const me = await apiRequest<{ user: AuthUser; mustChangePassword?: boolean }>('/api/auth/me');
+          if (me.mustChangePassword) {
+            if (!active) return;
+            setUser(me.user);
+            setMustChangePassword(true);
+          } else {
+            const full = await apiRequest<AppState>('/api/state');
+            if (!active) return;
+            setUser(me.user);
+            setState(full);
+            setSyncError(null);
+          }
         } catch {
           if (!active) return;
           setAuthToken(null);
@@ -193,35 +225,46 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // Background refresh every 20s when logged in so new online orders from customers appear live
   useEffect(() => {
-    if (!user) return;
+    if (!user || mustChangePassword) return;
     const timer = window.setInterval(() => {
       loadAdminState().catch(() => {});
     }, 20000);
     return () => window.clearInterval(timer);
-  }, [user, loadAdminState]);
+  }, [user, mustChangePassword, loadAdminState]);
 
   const login: StoreContextValue['login'] = async (username, password) => {
-    const res = await apiRequest<{ token: string; user: AuthUser }>('/api/auth/login', {
+    const res = await apiRequest<{ token: string; user: AuthUser; mustChangePassword?: boolean }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ username, password }),
     });
     setAuthToken(res.token);
     setUser(res.user);
+    if (res.mustChangePassword) {
+      setMustChangePassword(true);
+      return;
+    }
     await loadAdminState();
   };
 
   const logout: StoreContextValue['logout'] = () => {
     setAuthToken(null);
     setUser(null);
+    setMustChangePassword(false);
     setState(emptyState);
     void loadPublicStore();
   };
 
   const changePassword: StoreContextValue['changePassword'] = async (currentPassword, newPassword) => {
-    await apiRequest('/api/auth/change-password', {
+    const res = await apiRequest<{ token: string }>('/api/auth/change-password', {
       method: 'POST',
       body: JSON.stringify({ currentPassword, newPassword }),
     });
+    // El servidor cierra las demás sesiones y entrega una nueva para este equipo
+    setAuthToken(res.token);
+    if (mustChangePassword) {
+      setMustChangePassword(false);
+      await loadAdminState();
+    }
   };
 
   const runMutation = async (path: string, method: string, body?: unknown) => {
@@ -253,6 +296,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     ...rest
   }) => runMutation(`/api/ingredients/${encodeURIComponent(ingredientId)}/purchases`, 'POST', rest);
 
+  const consumeIngredient: StoreContextValue['consumeIngredient'] = ({ ingredientId, ...rest }) =>
+    runMutation(`/api/ingredients/${encodeURIComponent(ingredientId)}/usage`, 'POST', rest);
+
   const addTransaction: StoreContextValue['addTransaction'] = (tx) =>
     runMutation('/api/transactions', 'POST', tx);
 
@@ -263,15 +309,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     runMutation('/api/sales/quick', 'POST', params);
 
   const createOrder: StoreContextValue['createOrder'] = async (params) => {
-    if (!user && params.source === 'Tienda Online') {
-      const res = await apiRequest<{ order: Order; products: Product[] }>('/api/public/orders', {
-        method: 'POST',
-        body: JSON.stringify(params),
-      });
-      setState((prev) => ({ ...prev, products: res.products }));
-      return res.order;
-    }
-
     const res = await apiRequest<{ order: Order; state: AppState }>('/api/orders', {
       method: 'POST',
       body: JSON.stringify(params),
@@ -301,11 +338,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const updateConfig: StoreContextValue['updateConfig'] = (updates) =>
     runMutation('/api/config', 'PATCH', updates);
 
+  const uploadLogo: StoreContextValue['uploadLogo'] = (dataUrl) => runMutation('/api/config/logo', 'PUT', { dataUrl });
+
+  const removeLogo: StoreContextValue['removeLogo'] = () => runMutation('/api/config/logo', 'DELETE');
+
   const toggleRoadmapVote: StoreContextValue['toggleRoadmapVote'] = (featureId) =>
     runMutation(`/api/roadmap/${encodeURIComponent(featureId)}/toggle`, 'POST');
 
-  const resetDemoData: StoreContextValue['resetDemoData'] = () =>
-    runMutation('/api/reset-demo', 'POST');
 
   return (
     <StoreContext.Provider
@@ -317,12 +356,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         login,
         logout,
         changePassword,
+        mustChangePassword,
         refreshState,
         addProduct,
         updateProduct,
         deleteProduct,
         adjustProductStock,
         addIngredient,
+        consumeIngredient,
         registerIngredientPurchase,
         addTransaction,
         deleteTransaction,
@@ -335,8 +376,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         addCredit,
         payCredit,
         updateConfig,
+        uploadLogo,
+        removeLogo,
         toggleRoadmapVote,
-        resetDemoData,
       }}
     >
       {children}

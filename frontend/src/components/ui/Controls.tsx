@@ -17,6 +17,8 @@ interface SegmentedControlProps<T extends string> {
   onChange: (value: T) => void;
   fullWidth?: boolean;
   size?: 'sm' | 'md';
+  /** 'dark' = sobre la superficie carbón */
+  tone?: 'light' | 'dark';
   className?: string;
 }
 
@@ -26,12 +28,13 @@ export function SegmentedControl<T extends string>({
   onChange,
   fullWidth = false,
   size = 'sm',
+  tone = 'light',
   className = '',
 }: SegmentedControlProps<T>) {
   return (
     <div
       role="tablist"
-      className={`max-w-full gap-1 overflow-x-auto rounded-2xl bg-stone-100 p-1 ${fullWidth ? 'flex w-full' : 'inline-flex'} ${className}`}
+      className={`no-scrollbar max-w-full gap-1 overflow-x-auto rounded-full p-1 ${tone === 'dark' ? 'bg-white/10' : 'bg-stone-200/60'} ${fullWidth ? 'flex w-full' : 'inline-flex'} ${className}`}
     >
       {options.map((opt) => {
         const active = value === opt.id;
@@ -43,10 +46,16 @@ export function SegmentedControl<T extends string>({
             role="tab"
             aria-selected={active}
             onClick={() => onChange(opt.id)}
-            className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl font-bold whitespace-nowrap transition-colors ${
-              fullWidth ? 'flex-1' : ''
-            } ${size === 'md' ? 'px-4 py-2.5 text-base' : 'px-3.5 py-2 text-sm'} ${
-              active ? 'bg-white text-brand-800 shadow-sm' : 'text-stone-500 hover:text-stone-800'
+            className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full font-bold transition-colors ${
+              fullWidth ? 'min-w-0 flex-auto leading-tight' : 'whitespace-nowrap'
+            } ${size === 'md' ? (fullWidth ? 'min-h-12 px-2 py-2 text-sm xs:text-base' : 'px-4 py-2.5 text-base') : 'min-h-10 px-3.5 py-2 text-sm'} ${
+              active
+                ? tone === 'dark'
+                  ? 'bg-white text-coal-900'
+                  : 'bg-coal-900 text-white shadow-sm'
+                : tone === 'dark'
+                  ? 'text-stone-200 hover:text-white'
+                  : 'text-stone-600 hover:text-stone-900'
             }`}
           >
             {Icon && <Icon className="h-4 w-4" />}
@@ -54,7 +63,7 @@ export function SegmentedControl<T extends string>({
             {opt.count !== undefined && (
               <span
                 className={`min-w-6 rounded-full px-1.5 text-xs ${
-                  active ? 'bg-brand-700 text-white' : 'bg-stone-200 text-stone-600'
+                  active ? 'bg-mustard text-coal-900' : 'bg-white text-stone-600'
                 }`}
               >
                 {opt.count}
@@ -112,7 +121,7 @@ interface EmptyStateProps {
 export const EmptyState: React.FC<EmptyStateProps> = ({ icon: Icon, title, description, action }) => (
   <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
     {Icon && (
-      <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-stone-100 text-stone-400">
+      <div className="mb-3 flex h-16 w-16 items-center justify-center rounded-3xl bg-brand-50 text-brand-600">
         <Icon className="h-7 w-7" />
       </div>
     )}
@@ -159,7 +168,7 @@ const tileIcon = {
 };
 
 export const StatTile: React.FC<StatTileProps> = ({ label, value, hint, icon: Icon, tone = 'default' }) => (
-  <div className={`flex items-center gap-3 rounded-2xl border p-4 ${tone === 'dark' ? 'border-brand-200 bg-brand-50' : 'border-stone-200 bg-white'}`}>
+  <div className={`card flex items-center gap-3 p-4 ${tone === 'dark' ? 'bg-brand-50' : ''}`}>
     {Icon && (
       <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tileIcon[tone]}`}>
         <Icon className="h-5 w-5" />
@@ -167,8 +176,8 @@ export const StatTile: React.FC<StatTileProps> = ({ label, value, hint, icon: Ic
     )}
     <div className="min-w-0">
       <p className="text-sm font-bold text-stone-500">{label}</p>
-      <p className={`truncate text-xl font-black ${tone === 'rose' ? 'text-red-600' : 'text-stone-900'}`}>{value}</p>
-      {hint && <p className="truncate text-sm text-stone-500">{hint}</p>}
+      <p className={`money break-words text-xl ${tone === 'rose' ? 'text-red-600' : 'text-stone-900'}`}>{value}</p>
+      {hint && <p className="text-sm text-stone-500">{hint}</p>}
     </div>
   </div>
 );

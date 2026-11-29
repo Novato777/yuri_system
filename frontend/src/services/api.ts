@@ -1,6 +1,8 @@
+import { API_BASE } from './apiBase';
+
 const TOKEN_KEY = 'primecore_auth_token';
-// Vacío en desarrollo (proxy de Vite). En producción separada: VITE_API_URL=https://api.tudominio.com
-const API_BASE = ((import.meta.env.VITE_API_URL as string | undefined) || '').replace(/\/$/, '');
+/** Evento que avisa a la app que la sesión ya no es válida */
+export const UNAUTHORIZED_EVENT = 'primecore:unauthorized';
 
 export function getAuthToken(): string | null {
   try {
@@ -33,13 +35,16 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
   if (!headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
   }
-  if (token) {
+  const ownAuth = headers.has('Authorization');
+  if (token && !ownAuth) {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
   const res = await fetch(`${API_BASE}${path}`, {
     ...options,
     headers,
+    credentials: 'omit',
+    cache: 'no-store',
   });
 
   const text = await res.text();
@@ -57,8 +62,9 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
       (data && typeof data === 'object' && 'error' in data && typeof (data as { error?: unknown }).error === 'string'
         ? (data as { error: string }).error
         : null) || `Error del servidor (${res.status})`;
-    if (res.status === 401) {
+    if (res.status === 401 && token && !ownAuth && !path.startsWith('/api/auth/login')) {
       setAuthToken(null);
+      window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
     }
     throw new ApiError(msg, res.status);
   }

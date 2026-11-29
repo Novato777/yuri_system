@@ -26,16 +26,29 @@ export function formatPercent(value: number): string {
   return `${value.toFixed(1)}%`;
 }
 
-export function getTodayISO(): string {
-  return new Date().toISOString().split('T')[0];
+/** Zona horaria del negocio: evita que las ventas de la noche queden con fecha de mañana */
+const BUSINESS_TIME_ZONE = 'America/Bogota';
+
+export function getTodayISO(date: Date = new Date()): string {
+  // 'en-CA' entrega el formato YYYY-MM-DD
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: BUSINESS_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
 }
 
 export function getCurrentTime(): string {
-  const now = new Date();
-  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: BUSINESS_TIME_ZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(new Date());
 }
 
-export function getEffectivePrice(product: Product): number {
+export function getEffectivePrice(product: Pick<Product, 'price' | 'offerPrice' | 'isOffer'>): number {
   if (product.isOffer && product.offerPrice && product.offerPrice > 0 && product.offerPrice < product.price) {
     return product.offerPrice;
   }
@@ -82,7 +95,7 @@ export function calculateProductCost(product: Product, ingredients: Ingredient[]
  * relative to the latest data anchor date (today or max reference date).
  */
 export function isDateInPeriod(dateStr: string, period: TimePeriod, referenceDateISO?: string): boolean {
-  const ref = referenceDateISO ? new Date(referenceDateISO + 'T12:00:00') : new Date();
+  const ref = new Date((referenceDateISO || getTodayISO()) + 'T12:00:00');
   const target = new Date(dateStr + 'T12:00:00');
   const diffDays = Math.floor((ref.getTime() - target.getTime()) / (1000 * 60 * 60 * 24));
 
@@ -172,7 +185,8 @@ export function buildNextMonthForecast(
   products: Product[],
   ingredients: Ingredient[]
 ) {
-  const validOrders = orders.filter((o) => o.status !== 'Cancelado');
+  // Solo los últimos 30 días: sumar todo el historial inflaría "este mes" y la proyección
+  const validOrders = orders.filter((o) => o.status !== 'Cancelado' && isDateInPeriod(o.date, 'monthly'));
   const growthFactor = 1.12; // 12% conservative operational growth trend projection
 
   // Calculate active days span to annualize/monthly-normalize if data is fresh
@@ -306,7 +320,7 @@ export function buildWhatsAppOrderUrl(params: {
     lines.push(`📝 *Notas:* ${params.notes.trim()}`);
   }
   lines.push(``);
-  lines.push(`Enviado desde la Tienda Online PrimeCore ✅`);
+  lines.push(`Enviado desde la tienda en línea ✅`);
 
   const message = lines.join('\n');
   const cleanPhone = params.whatsappNumber.replace(/\D/g, '');

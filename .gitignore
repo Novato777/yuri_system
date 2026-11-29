@@ -3,6 +3,11 @@ dist
 .DS_Store
 *.local
 .env
-backend/data/*.db
-backend/data/*.db-shm
-backend/data/*.db-wal
+# Datos del negocio y clave local de sesiones: nunca al repositorio
+backend/data/
+*.db
+*.db-shm
+*.db-wal
+.jwt-secret
+.env.*
+!.env.example

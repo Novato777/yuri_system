@@ -1,17 +1,18 @@
 import React, { useMemo, useState } from 'react';
-import { Building2, MapPin, MessageCircle, Package, Star, TrendingUp, UserPlus, Users } from 'lucide-react';
+import { MapPin, MessageCircle, Phone, Star, UserPlus, Users } from 'lucide-react';
 import { Customer } from '../types';
 import { useStore } from '../context/StoreContext';
 import { formatCOP } from '../utils/calculations';
 import { Modal, ModalActions } from '../components/ui/Modal';
-import { Panel } from '../components/ui/Panel';
-import { EmptyState, Field, SearchInput, SegmentedControl, StatTile } from '../components/ui/Controls';
+import { FormError, useSaver } from '../components/ui/Inputs';
+import { EmptyState, Field, SearchInput, SegmentedControl } from '../components/ui/Controls';
 
 export const CustomersPage: React.FC = () => {
   const { config, customers, orders, products, addCustomer, toggleCustomerStar } = useStore();
   const [search, setSearch] = useState('');
   const [onlyStars, setOnlyStars] = useState<'all' | 'stars'>('all');
   const [showModal, setShowModal] = useState(false);
+  const { saving, error, run } = useSaver();
 
   // New Customer Form
   const [name, setName] = useState('');
@@ -44,13 +45,12 @@ export const CustomersPage: React.FC = () => {
       .sort((a, b) => b.totalSpent - a.totalSpent);
   }, [customers, orders, products, search, onlyStars]);
 
-  const totalWeeklyVolume = customers.reduce((acc, c) => acc + c.weeklyTargetPacks, 0);
   const starCount = customers.filter((c) => c.isStar).length;
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    addCustomer({
+    void run(() => addCustomer({
       name: name.trim(),
       type,
       contactName: contactName.trim() || name.trim(),
@@ -60,136 +60,126 @@ export const CustomersPage: React.FC = () => {
       favoriteProductId: favoriteProductId || undefined,
       isStar: Number(weeklyTargetPacks) >= 25,
       notes: notes.trim(),
+    }), () => {
+      setName('');
+      setContactName('');
+      setPhone('');
+      setAddress('');
+      setNotes('');
+      setShowModal(false);
     });
-    setName('');
-    setContactName('');
-    setPhone('');
-    setAddress('');
-    setNotes('');
-    setShowModal(false);
   };
 
   return (
     <div className="space-y-5">
-      <Panel
-        title="Mis clientes"
-        subtitle="Primero los que más te compran"
-        icon={Users}
-        count={enrichedCustomers.length}
-        padded={false}
-        scroll="lg"
-        actions={
-          <button type="button" onClick={() => setShowModal(true)} className="btn btn-primary btn-sm">
-            <UserPlus className="h-4 w-4" />
-            Nuevo cliente
-          </button>
-        }
-        toolbar={
-          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-            <SegmentedControl
-              value={onlyStars}
-              onChange={setOnlyStars}
-              options={[
-                { id: 'all', label: 'Todos', count: customers.length },
-                { id: 'stars', label: 'Estrella', icon: Star, count: starCount },
-              ]}
-            />
-            <SearchInput value={search} onChange={setSearch} placeholder="Buscar cliente o contacto..." className="sm:w-72" />
-          </div>
-        }
-      >
-        {enrichedCustomers.length === 0 ? (
-          <EmptyState icon={Users} title="No hay clientes con este filtro" />
-        ) : (
-          <ul className="divide-y divide-stone-100">
-            {enrichedCustomers.map(({ customer, orderCount, totalPacksMonth, totalSpent, avgWeeklyActual, favProd }, idx) => {
-              const cleanPhone = customer.phone.replace(/\D/g, '');
-              return (
-                <li
-                  key={customer.id}
-                  className="grid gap-3 px-4 py-4 transition-colors hover:bg-stone-50/60 sm:px-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto] lg:items-center lg:gap-6"
-                >
-                  {/* Identity */}
-                  <div className="flex min-w-0 items-start gap-3">
-                    <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-50">
-                      <Building2 className="h-5 w-5 text-brand-700" />
-                      <span className="absolute -left-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-white px-1 text-[11px] font-extrabold text-stone-900 ring-1 ring-stone-200">
-                        {idx + 1}
-                      </span>
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <h3 className="truncate font-display text-[15px] font-extrabold text-stone-900">{customer.name}</h3>
-                        <span className="badge bg-brand-50 text-brand-700">{customer.type}</span>
-                      </div>
-                      <p className="truncate text-xs text-stone-500">
-                        {customer.contactName}
-                        {favProd && <> · Favorito: <strong className="text-stone-700">{favProd.name}</strong></>}
-                      </p>
-                      {customer.address && (
-                        <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-stone-400">
-                          <MapPin className="h-3 w-3 shrink-0" />
-                          <span className="truncate">{customer.address}</span>
-                        </p>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => toggleCustomerStar(customer.id)}
-                      className="-mr-1 rounded-xl p-2 transition-colors hover:bg-amber-50 lg:hidden"
-                      aria-label={customer.isStar ? 'Quitar de clientes estrella' : 'Marcar como cliente estrella'}
-                    >
-                      <Star className={`h-5 w-5 ${customer.isStar ? 'fill-amber-400 text-amber-400' : 'text-stone-300'}`} />
-                    </button>
-                  </div>
+      <button type="button" onClick={() => setShowModal(true)} className="btn btn-primary w-full sm:w-auto">
+        <UserPlus className="h-5 w-5" /> Nuevo cliente
+      </button>
 
-                  {/* Volume */}
-                  <dl className="grid grid-cols-3 divide-x divide-stone-200 rounded-xl bg-stone-50 py-2 text-center">
-                    <div>
-                      <dt className="text-[11px] font-semibold text-stone-500">Por semana</dt>
-                      <dd className="font-display text-sm font-extrabold text-brand-700">{avgWeeklyActual} paq</dd>
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+        <SegmentedControl
+          size="md"
+          fullWidth
+          className="sm:max-w-xs"
+          value={onlyStars}
+          onChange={setOnlyStars}
+          options={[
+            { id: 'all', label: 'Todos', count: customers.length },
+            { id: 'stars', label: 'Estrella', icon: Star, count: starCount },
+          ]}
+        />
+        <SearchInput value={search} onChange={setSearch} placeholder="Buscar cliente..." className="sm:w-72" />
+      </div>
+      <p className="text-sm font-bold text-stone-600">Primero aparecen los que más te compran.</p>
+
+      {enrichedCustomers.length === 0 ? (
+        <div className="card">
+          <EmptyState icon={Users} title="No hay clientes con este filtro" />
+        </div>
+      ) : (
+        <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {enrichedCustomers.map(({ customer, orderCount, totalPacksMonth, totalSpent, avgWeeklyActual, favProd }, idx) => {
+            const cleanPhone = customer.phone.replace(/\D/g, '');
+            return (
+              <li key={customer.id} className="card flex flex-col overflow-hidden ring-stone-900/15">
+                <div className={`flex items-start gap-3 p-4 ${customer.isStar ? 'bg-amber-100' : 'bg-brand-50'}`}>
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-coal-900 font-display text-lg font-extrabold text-white">
+                    {idx + 1}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-lg font-extrabold leading-tight break-words">{customer.name}</h3>
+                    <p className="text-sm font-semibold text-stone-600">
+                      {customer.type}
+                      {customer.contactName && customer.contactName !== customer.name && ` · ${customer.contactName}`}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => run(() => toggleCustomerStar(customer.id))}
+                    className="-mr-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white"
+                    aria-label={customer.isStar ? 'Quitar de clientes estrella' : 'Marcar como cliente estrella'}
+                    aria-pressed={customer.isStar}
+                  >
+                    <Star className={`h-6 w-6 ${customer.isStar ? 'fill-amber-400 text-amber-500' : 'text-stone-400'}`} />
+                  </button>
+                </div>
+
+                <div className="flex flex-1 flex-col gap-3 p-4">
+                  <div className="rounded-2xl bg-emerald-50 p-3 ring-1 ring-emerald-200">
+                    <p className="text-sm font-bold text-emerald-800">Te ha comprado</p>
+                    <p className="money text-2xl break-words text-emerald-800">{formatCOP(totalSpent)}</p>
+                    <p className="text-sm text-emerald-800">
+                      en {orderCount} {orderCount === 1 ? 'pedido' : 'pedidos'}
+                    </p>
+                  </div>
+                  <dl className="grid grid-cols-2 gap-2 text-center">
+                    <div className="rounded-2xl bg-stone-100 p-2.5">
+                      <dt className="text-xs font-bold text-stone-500">Por semana</dt>
+                      <dd className="money text-xl">{avgWeeklyActual} paq</dd>
                     </div>
-                    <div>
-                      <dt className="text-[11px] font-semibold text-stone-500">Este mes</dt>
-                      <dd className="font-display text-sm font-extrabold text-stone-900">{totalPacksMonth} paq</dd>
-                    </div>
-                    <div>
-                      <dt className="text-[11px] font-semibold text-stone-500">{orderCount} pedidos</dt>
-                      <dd className="font-display text-sm font-extrabold text-emerald-600">{formatCOP(totalSpent)}</dd>
+                    <div className="rounded-2xl bg-stone-100 p-2.5">
+                      <dt className="text-xs font-bold text-stone-500">Total pedido</dt>
+                      <dd className="money text-xl">{totalPacksMonth} paq</dd>
                     </div>
                   </dl>
-
-                  {/* Actions */}
-                  <div className="flex items-center gap-2 lg:justify-end">
-                    <button
-                      type="button"
-                      onClick={() => toggleCustomerStar(customer.id)}
-                      className="hidden rounded-xl p-2 transition-colors hover:bg-amber-50 lg:block"
-                      aria-label={customer.isStar ? 'Quitar de clientes estrella' : 'Marcar como cliente estrella'}
-                      title="Cliente estrella"
-                    >
-                      <Star className={`h-5 w-5 ${customer.isStar ? 'fill-amber-400 text-amber-400' : 'text-stone-300'}`} />
-                    </button>
-                    {cleanPhone && (
-                      <a
-                        href={`https://wa.me/${cleanPhone}?text=${encodeURIComponent(
-                          `Hola ${customer.contactName}, ¿cómo estás? Te saludamos de ${config.businessName} para confirmar tu pedido semanal.`
-                        )}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="btn btn-sm w-full border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 lg:w-auto"
-                      >
-                        <MessageCircle className="h-3.5 w-3.5" />
-                        Recordar pedido
-                      </a>
+                  <div className="space-y-1.5 text-sm text-stone-700">
+                    {favProd && (
+                      <p className="break-words">
+                        Su favorito: <strong>{favProd.name}</strong>
+                      </p>
                     )}
+                    {customer.address && (
+                      <p className="flex items-start gap-2">
+                        <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-brand-700" />
+                        <span className="min-w-0 break-words">{customer.address}</span>
+                      </p>
+                    )}
+                    {customer.phone && (
+                      <p className="flex items-center gap-2">
+                        <Phone className="h-4 w-4 shrink-0 text-brand-700" />
+                        <a href={`tel:${cleanPhone}`} className="font-bold underline">{customer.phone}</a>
+                      </p>
+                    )}
+                    {customer.notes && <p className="rounded-xl bg-amber-50 p-2 break-words">{customer.notes}</p>}
                   </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </Panel>
+                  {cleanPhone && (
+                    <a
+                      href={`https://wa.me/${cleanPhone}?text=${encodeURIComponent(
+                        `Hola ${customer.contactName}, ¿cómo estás? Te saludamos de ${config.businessName} para confirmar tu pedido semanal.`
+                      )}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn btn-success mt-auto w-full whitespace-normal"
+                    >
+                      <MessageCircle className="h-5 w-5" /> Recordar pedido
+                    </a>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
 
       {/* MODAL: ADD CUSTOMER */}
       <Modal open={showModal} onClose={() => setShowModal(false)} title="Nuevo cliente" subtitle="Restaurantes, hamburgueserías o distribuidores">
@@ -235,8 +225,9 @@ export const CustomersPage: React.FC = () => {
               ))}
             </select>
           </Field>
+          <FormError message={error} />
           <ModalActions onCancel={() => setShowModal(false)}>
-            <button type="submit" className="btn btn-primary">
+            <button type="submit" disabled={saving} className="btn btn-primary">
               Guardar cliente
             </button>
           </ModalActions>

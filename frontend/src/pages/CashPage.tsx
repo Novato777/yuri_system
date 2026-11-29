@@ -153,13 +153,34 @@ export const CashPage: React.FC<CashPageProps> = ({ action, onActionHandled }) =
   }, [action]);
 
   const actions = [
-    { label: 'Anotar venta', icon: ShoppingBag, className: 'bg-brand-700 text-white hover:bg-brand-800', onClick: openQuickSale },
-    { label: 'Entró dinero', icon: PlusCircle, className: 'bg-white text-emerald-800 border-2 border-emerald-200 hover:bg-emerald-50', onClick: () => openTxModal('income') },
-    { label: 'Salió dinero', icon: MinusCircle, className: 'bg-white text-red-700 border-2 border-red-200 hover:bg-red-50', onClick: () => openTxModal('expense') },
+    { label: 'Anotar venta', icon: ShoppingBag, className: 'bg-linear-to-br from-brand-400 to-brand-700 text-white', onClick: openQuickSale },
+    { label: 'Entró dinero', icon: PlusCircle, className: 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200', onClick: () => openTxModal('income') },
+    { label: 'Salió dinero', icon: MinusCircle, className: 'bg-red-100 text-red-700 hover:bg-red-200', onClick: () => openTxModal('expense') },
   ];
 
   return (
     <div className="space-y-5">
+      {/* Resumen de la caja */}
+      <section className="ember rounded-[2rem] p-5 shadow-float">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-base font-bold text-stone-200">En caja</h2>
+          <PeriodSelector value={period} onChange={setPeriod} tone="dark" />
+        </div>
+        <p className={`money mt-3 text-4xl leading-none break-all sm:text-5xl ${totals.net >= 0 ? '' : 'text-red-300'}`}>
+          {formatCOP(totals.net)}
+        </p>
+        <dl className="mt-4 grid grid-cols-2 gap-3 sm:max-w-xl">
+          <div className="min-w-0 rounded-2xl bg-white/10 p-3">
+            <dt className="text-sm font-bold text-emerald-300">Entró</dt>
+            <dd className="money break-words text-lg sm:text-2xl">{formatCOP(totals.income)}</dd>
+          </div>
+          <div className="min-w-0 rounded-2xl bg-white/10 p-3">
+            <dt className="text-sm font-bold text-red-300">Salió</dt>
+            <dd className="money break-words text-lg sm:text-2xl">{formatCOP(totals.expense)}</dd>
+          </div>
+        </dl>
+      </section>
+
       {/* Botones principales */}
       <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
         {actions.map((a) => {
@@ -169,38 +190,14 @@ export const CashPage: React.FC<CashPageProps> = ({ action, onActionHandled }) =
               key={a.label}
               type="button"
               onClick={a.onClick}
-              className={`flex min-h-[96px] flex-col items-center justify-center gap-2 rounded-3xl px-2 py-4 text-center transition-all active:scale-[0.98] ${a.className}`}
+              className={`flex min-h-[92px] flex-col items-center justify-center gap-2 rounded-3xl px-2 py-3 text-center shadow-card transition-all active:scale-95 ${a.className}`}
             >
-              <Icon className="h-8 w-8 shrink-0" />
+              <Icon className="h-7 w-7 shrink-0" />
               <span className="text-sm font-extrabold leading-tight sm:text-base">{a.label}</span>
             </button>
           );
         })}
       </div>
-
-      {/* Resumen en una sola tarjeta */}
-      <section className="card p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-lg font-black text-stone-900">Resumen</h2>
-          <PeriodSelector value={period} onChange={setPeriod} />
-        </div>
-        <dl className="mt-4 grid grid-cols-3 divide-x divide-stone-200 text-center">
-          <div className="px-1">
-            <dt className="text-sm font-bold text-emerald-700">Entró</dt>
-            <dd className="truncate text-lg font-black text-emerald-700 sm:text-2xl">{formatCOP(totals.income)}</dd>
-          </div>
-          <div className="px-1">
-            <dt className="text-sm font-bold text-red-600">Salió</dt>
-            <dd className="truncate text-lg font-black text-red-600 sm:text-2xl">{formatCOP(totals.expense)}</dd>
-          </div>
-          <div className="px-1">
-            <dt className="text-sm font-bold text-stone-600">En caja</dt>
-            <dd className={`truncate text-lg font-black sm:text-2xl ${totals.net >= 0 ? 'text-stone-900' : 'text-red-600'}`}>
-              {formatCOP(totals.net)}
-            </dd>
-          </div>
-        </dl>
-      </section>
 
       {/* Movements history (bounded with internal scroll) */}
       <Panel
@@ -257,14 +254,14 @@ export const CashPage: React.FC<CashPageProps> = ({ action, onActionHandled }) =
                 >
                   <div className="flex min-w-0 items-center gap-3">
                     <div
-                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${
                         isIncome ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'
                       }`}
                     >
                       {isIncome ? <ArrowDownLeft className="h-5 w-5" /> : <ArrowUpRight className="h-5 w-5" />}
                     </div>
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-bold text-stone-900">{tx.description}</p>
+                      <p className="break-words text-sm font-bold text-stone-900">{tx.description}</p>
                       <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-stone-500">
                         <span className="rounded-md bg-stone-100 px-1.5 py-0.5 font-semibold text-stone-600">
                           {tx.category}
@@ -295,7 +292,7 @@ export const CashPage: React.FC<CashPageProps> = ({ action, onActionHandled }) =
                     <button
                       type="button"
                       onClick={() => handleDelete(tx.id, tx.description)}
-                      className="rounded-lg p-2 text-stone-300 transition-colors hover:bg-rose-50 hover:text-rose-500"
+                      className="rounded-full p-2.5 text-stone-400 transition-colors hover:bg-rose-50 hover:text-rose-500"
                       aria-label="Eliminar movimiento"
                     >
                       <Trash2 className="h-4 w-4" />

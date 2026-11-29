@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import bcrypt from 'bcryptjs';
 import {
   BusinessConfig,
   CashTransaction,
@@ -11,20 +10,12 @@ import {
   Order,
   Product,
 } from './shared/types';
-import {
-  INITIAL_CONFIG,
-  INITIAL_CREDITS,
-  INITIAL_CUSTOMERS,
-  INITIAL_INGREDIENTS,
-  INITIAL_ORDERS,
-  INITIAL_PRODUCTS,
-  INITIAL_TRANSACTIONS,
-} from './shared/seedData';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, 'primecore.db');
+const DB_PATH = path.resolve(process.env.DB_PATH || path.join(process.cwd(), 'data', 'primecore.db'));
+/** Carpeta privada de datos (base de datos y clave local de sesiones en desarrollo). */
+export const DATA_DIR = path.dirname(DB_PATH);
 
-fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
 
 export const db = new DatabaseSync(DB_PATH);
 
@@ -32,6 +23,7 @@ export const db = new DatabaseSync(DB_PATH);
 db.exec(`
   PRAGMA journal_mode = WAL;
   PRAGMA foreign_keys = ON;
+  PRAGMA busy_timeout = 5000;
 `);
 
 export function initSchema() {
@@ -78,6 +70,22 @@ export function initSchema() {
       supplier TEXT NOT NULL,
       notes TEXT,
       FOREIGN KEY (ingredient_id) REFERENCES ingredients(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS ingredient_usage (
+      id TEXT PRIMARY KEY,
+      ingredient_id TEXT NOT NULL,
+      date TEXT NOT NULL,
+      quantity REAL NOT NULL,
+      notes TEXT,
+      FOREIGN KEY (ingredient_id) REFERENCES ingredients(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS business_logo (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      mime TEXT NOT NULL,
+      data BLOB NOT NULL,
+      version TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS products (
@@ -190,236 +198,34 @@ export function initSchema() {
       feature_id TEXT PRIMARY KEY
     );
   `);
+
+  // Migraciones seguras (bases creadas con versiones anteriores)
+  addColumnIfMissing('users', 'token_version', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing('users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing('users', 'active', 'INTEGER NOT NULL DEFAULT 1');
 }
 
-export function ensureDefaultAdmin() {
-  const existing = db.prepare('SELECT id FROM users WHERE username = ?').get('admin');
-  if (!existing) {
-    const defaultPass = process.env.ADMIN_INITIAL_PASSWORD || 'yuri2026';
-    const hash = bcrypt.hashSync(defaultPass, 10);
-    db.prepare(
-      'INSERT INTO users (id, username, password_hash, full_name, role, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-    ).run('user-admin', 'admin', hash, 'Yuri (Administración)', 'admin', new Date().toISOString());
+function addColumnIfMissing(table: string, column: string, definition: string) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
 }
 
-export function seedBusinessData(forceReset = false) {
-  const hasConfig = db.prepare('SELECT id FROM business_config WHERE id = 1').get();
-  if (hasConfig && !forceReset) return;
-
-  db.exec('BEGIN');
-  try {
-    if (forceReset) {
-      db.exec(`
-        DELETE FROM order_items;
-        DELETE FROM orders;
-        DELETE FROM product_recipes;
-        DELETE FROM products;
-        DELETE FROM ingredient_purchases;
-        DELETE FROM ingredients;
-        DELETE FROM customers;
-        DELETE FROM cash_transactions;
-        DELETE FROM credit_payments;
-        DELETE FROM credits;
-        DELETE FROM roadmap_votes;
-        DELETE FROM business_config;
-      `);
-    }
-
-    // 1. Config
-    db.prepare(`
-      INSERT INTO business_config
-      (id, business_name, system_brand, whatsapp_number, pickup_address, store_slogan, delivery_fee, free_delivery_from)
-      VALUES (1, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      INITIAL_CONFIG.businessName,
-      INITIAL_CONFIG.systemBrand,
-      INITIAL_CONFIG.whatsappNumber,
-      INITIAL_CONFIG.pickupAddress,
-      INITIAL_CONFIG.storeSlogan,
-      INITIAL_CONFIG.deliveryFee,
-      INITIAL_CONFIG.freeDeliveryFrom
-    );
-
-    // 2. Ingredients & purchase history
-    const insIng = db.prepare(`
-      INSERT INTO ingredients (id, name, category, unit, stock, min_stock, unit_cost, supplier, last_updated)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    const insPur = db.prepare(`
-      INSERT INTO ingredient_purchases (id, ingredient_id, date, quantity, unit_cost, total_cost, supplier, notes)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    for (const ing of INITIAL_INGREDIENTS) {
-      insIng.run(
-        ing.id,
-        ing.name,
-        ing.category,
-        ing.unit,
-        ing.stock,
-        ing.minStock,
-        ing.unitCost,
-        ing.supplier,
-        ing.lastUpdated
-      );
-      for (const p of ing.purchaseHistory) {
-        insPur.run(p.id, ing.id, p.date, p.quantity, p.unitCost, p.totalCost, p.supplier, p.notes ?? null);
-      }
-    }
-
-    // 3. Products & recipes
-    const insProd = db.prepare(`
-      INSERT INTO products
-      (id, name, short_desc, category, presentation, units_per_pack, stock, min_stock, price, offer_price, is_offer, offer_label, show_in_store, image, extra_production_cost)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    const insRec = db.prepare(`
-      INSERT INTO product_recipes (product_id, ingredient_id, quantity) VALUES (?, ?, ?)
-    `);
-    for (const prod of INITIAL_PRODUCTS) {
-      insProd.run(
-        prod.id,
-        prod.name,
-        prod.shortDesc,
-        prod.category,
-        prod.presentation,
-        prod.unitsPerPack,
-        prod.stock,
-        prod.minStock,
-        prod.price,
-        prod.offerPrice ?? null,
-        prod.isOffer ? 1 : 0,
-        prod.offerLabel ?? null,
-        prod.showInStore ? 1 : 0,
-        prod.image,
-        prod.extraProductionCost
-      );
-      for (const r of prod.recipe) {
-        insRec.run(prod.id, r.ingredientId, r.quantity);
-      }
-    }
-
-    // 4. Customers
-    const insCust = db.prepare(`
-      INSERT INTO customers
-      (id, name, type, contact_name, phone, address, weekly_target_packs, favorite_product_id, is_star, notes, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    for (const c of INITIAL_CUSTOMERS) {
-      insCust.run(
-        c.id,
-        c.name,
-        c.type,
-        c.contactName,
-        c.phone,
-        c.address,
-        c.weeklyTargetPacks,
-        c.favoriteProductId ?? null,
-        c.isStar ? 1 : 0,
-        c.notes ?? null,
-        c.createdAt
-      );
-    }
-
-    // 5. Orders & items
-    const insOrd = db.prepare(`
-      INSERT INTO orders
-      (id, code, date, time, customer_id, customer_name, customer_phone, source, delivery_type, address, notes, total, status, paid, payment_method)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    const insItem = db.prepare(`
-      INSERT INTO order_items (order_id, product_id, product_name, quantity, unit_price, unit_cost)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `);
-    for (const o of INITIAL_ORDERS) {
-      insOrd.run(
-        o.id,
-        o.code,
-        o.date,
-        o.time,
-        o.customerId ?? null,
-        o.customerName,
-        o.customerPhone,
-        o.source,
-        o.deliveryType,
-        o.address ?? null,
-        o.notes ?? null,
-        o.total,
-        o.status,
-        o.paid ? 1 : 0,
-        o.paymentMethod
-      );
-      for (const it of o.items) {
-        insItem.run(o.id, it.productId, it.productName, it.quantity, it.unitPrice, it.unitCost);
-      }
-    }
-
-    // 6. Cash transactions
-    const insTx = db.prepare(`
-      INSERT INTO cash_transactions
-      (id, date, time, type, category, description, amount, payment_method, related_order_id, related_customer_id, related_credit_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    for (const tx of INITIAL_TRANSACTIONS) {
-      insTx.run(
-        tx.id,
-        tx.date,
-        tx.time,
-        tx.type,
-        tx.category,
-        tx.description,
-        tx.amount,
-        tx.paymentMethod,
-        tx.relatedOrderId ?? null,
-        tx.relatedCustomerId ?? null,
-        tx.relatedCreditId ?? null
-      );
-    }
-
-    // 7. Credits & payments
-    const insCred = db.prepare(`
-      INSERT INTO credits
-      (id, name, lender, category, initial_amount, remaining_balance, monthly_interest_rate, monthly_installment, due_day, start_date)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    const insCp = db.prepare(`
-      INSERT INTO credit_payments (id, credit_id, date, amount, type) VALUES (?, ?, ?, ?, ?)
-    `);
-    for (const cred of INITIAL_CREDITS) {
-      insCred.run(
-        cred.id,
-        cred.name,
-        cred.lender,
-        cred.category,
-        cred.initialAmount,
-        cred.remainingBalance,
-        cred.monthlyInterestRate,
-        cred.monthlyInstallment,
-        cred.dueDay,
-        cred.startDate
-      );
-      for (const p of cred.payments) {
-        insCp.run(p.id, cred.id, p.date, p.amount, p.type);
-      }
-    }
-
-    // 8. Default roadmap votes
-    const insVote = db.prepare('INSERT OR IGNORE INTO roadmap_votes (feature_id) VALUES (?)');
-    insVote.run('feat-whatsapp-bot');
-    insVote.run('feat-lotes');
-
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+/** Crea la configuración vacía del negocio (se completa en "Datos de mi negocio"). No carga datos de ejemplo. */
+export function ensureConfig() {
+  db.prepare(
+    `INSERT OR IGNORE INTO business_config
+     (id, business_name, system_brand, whatsapp_number, pickup_address, store_slogan, delivery_fee, free_delivery_from)
+     VALUES (1, 'Mi negocio', 'Mi Fábrica', '', '', '', 0, 0)`
+  ).run();
 }
-
-/* --------------------- Read Mappers --------------------- */
 
 export function getConfig(): BusinessConfig {
   const row = db.prepare('SELECT * FROM business_config WHERE id = 1').get() as Record<string, unknown>;
+  const logo = db.prepare('SELECT version FROM business_logo WHERE id = 1').get() as { version: string } | undefined;
   return {
+    logoVersion: logo?.version ?? '',
     businessName: String(row.business_name),
     systemBrand: String(row.system_brand),
     whatsappNumber: String(row.whatsapp_number),
@@ -434,6 +240,10 @@ export function getIngredients(): Ingredient[] {
   const rows = db.prepare('SELECT * FROM ingredients ORDER BY rowid DESC').all() as Record<string, unknown>[];
   const purRows = db
     .prepare('SELECT * FROM ingredient_purchases ORDER BY date DESC, rowid DESC')
+    .all() as Record<string, unknown>[];
+
+  const useRows = db
+    .prepare('SELECT * FROM ingredient_usage ORDER BY date DESC, rowid DESC')
     .all() as Record<string, unknown>[];
 
   return rows.map((r) => ({
@@ -456,6 +266,14 @@ export function getIngredients(): Ingredient[] {
         totalCost: Number(p.total_cost),
         supplier: String(p.supplier),
         notes: p.notes ? String(p.notes) : undefined,
+      })),
+    usageHistory: useRows
+      .filter((u) => String(u.ingredient_id) === String(r.id))
+      .map((u) => ({
+        id: String(u.id),
+        date: String(u.date),
+        quantity: Number(u.quantity),
+        notes: u.notes ? String(u.notes) : undefined,
       })),
   }));
 }
@@ -493,6 +311,36 @@ export function getProducts(publicOnly = false): Product[] {
             ingredientId: String(rec.ingredient_id),
             quantity: Number(rec.quantity),
           })),
+  }));
+}
+
+/** Lo único que un visitante de la tienda puede ver: nada de costos, recetas ni datos internos */
+export function getPublicConfig() {
+  const c = getConfig();
+  return {
+    businessName: c.businessName,
+    whatsappNumber: c.whatsappNumber,
+    pickupAddress: c.pickupAddress,
+    storeSlogan: c.storeSlogan,
+    deliveryFee: c.deliveryFee,
+    freeDeliveryFrom: c.freeDeliveryFrom,
+    logoVersion: c.logoVersion,
+  };
+}
+
+export function getPublicProducts() {
+  return getProducts(true).map((p) => ({
+    id: p.id,
+    name: p.name,
+    shortDesc: p.shortDesc,
+    category: p.category,
+    presentation: p.presentation,
+    stock: p.stock,
+    price: p.price,
+    offerPrice: p.offerPrice,
+    isOffer: p.isOffer,
+    offerLabel: p.offerLabel,
+    image: p.image,
   }));
 }
 
@@ -614,10 +462,10 @@ export function getFullState() {
 }
 
 export function getNextOrderCode(): string {
-  const row = db.prepare('SELECT COUNT(*) as cnt FROM orders').get() as { cnt: number };
-  let num = 1049 + Number(row.cnt || 0);
-  while (db.prepare('SELECT 1 FROM orders WHERE code = ?').get(`PED-${num}`)) {
-    num++;
-  }
+  // Usa el número más alto existente (no el conteo), así borrar pedidos nunca repite códigos
+  const row = db
+    .prepare("SELECT MAX(CAST(SUBSTR(code, 5) AS INTEGER)) AS maxNum FROM orders WHERE code LIKE 'PED-%'")
+    .get() as { maxNum: number | null };
+  const num = Math.max(1001, Number(row.maxNum || 0) + 1);
   return `PED-${num}`;
 }

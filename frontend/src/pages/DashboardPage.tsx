@@ -8,7 +8,6 @@ import {
   ClipboardList,
   Clock,
   DollarSign,
-  PiggyBank,
   ShoppingBag,
   ShoppingCart,
   ThumbsUp,
@@ -30,7 +29,7 @@ const periodWords: Record<TimePeriod, string> = {
 };
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
-  const { config, transactions, orders, products, ingredients, credits } = useStore();
+  const { transactions, orders, products, ingredients, credits, user } = useStore();
   const [period, setPeriod] = useState<TimePeriod>('monthly');
   const today = getTodayISO();
 
@@ -65,78 +64,72 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
   }, [orders, products, ingredients, credits]);
 
   const actions: { label: string; icon: React.ComponentType<{ className?: string }>; style: string; to: ModuleId; action: QuickAction }[] = [
-    { label: 'Anotar una venta', icon: ShoppingCart, style: 'bg-brand-700 text-white hover:bg-brand-800', to: 'cash', action: 'sale' },
-    { label: 'Anotar un gasto', icon: ArrowUpCircle, style: 'bg-white text-stone-800 border-2 border-stone-200 hover:border-red-300', to: 'cash', action: 'expense' },
-    { label: 'Nuevo pedido', icon: ClipboardList, style: 'bg-white text-stone-800 border-2 border-stone-200 hover:border-brand-300', to: 'orders', action: 'new-order' },
-    { label: 'Compré insumos', icon: Boxes, style: 'bg-white text-stone-800 border-2 border-stone-200 hover:border-brand-300', to: 'inventory', action: 'buy-ingredient' },
+    { label: 'Anotar venta', icon: ShoppingCart, style: 'bg-linear-to-br from-brand-400 to-brand-700 text-white', to: 'cash', action: 'sale' },
+    { label: 'Anotar gasto', icon: ArrowUpCircle, style: 'bg-red-100 text-red-700', to: 'cash', action: 'expense' },
+    { label: 'Nuevo pedido', icon: ClipboardList, style: 'bg-mustard/30 text-coal-900', to: 'orders', action: 'new-order' },
+    { label: 'Compré insumos', icon: Boxes, style: 'bg-coal-900 text-white', to: 'inventory', action: 'buy-ingredient' },
   ];
 
   return (
-    <div className="space-y-7">
-      {/* Saludo + acciones principales */}
-      <section>
-        <h2 className="text-xl font-black text-stone-900">Hola, {config.businessName.split(' ').slice(-1)[0]} 👋</h2>
-        <p className="text-base text-stone-500">¿Qué quieres hacer?</p>
-        <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {actions.map((a) => {
-            const Icon = a.icon;
-            return (
-              <button
-                key={a.label}
-                type="button"
-                onClick={() => onNavigate(a.to, a.action)}
-                className={`flex min-h-[112px] flex-col items-start justify-between gap-3 rounded-3xl p-4 text-left transition-all active:scale-[0.98] ${a.style}`}
-              >
-                <Icon className="h-8 w-8" />
-                <span className="text-lg font-extrabold leading-tight">{a.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Dinero: solo 3 números */}
-      <section className="card p-5">
+    <div className="space-y-5 lg:space-y-6">
+      {/* Billetera: el dinero del negocio, en grande */}
+      <section className="ember -mx-4 -mt-4 rounded-b-[2rem] px-5 pb-6 pt-3 shadow-float sm:-mx-6 lg:mx-0 lg:mt-0 lg:rounded-[2rem] lg:p-7">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg font-black text-stone-900">¿Cómo te fue? · {periodWords[period]}</h2>
-          <PeriodSelector value={period} onChange={setPeriod} />
+          <h2 className="text-lg font-bold">Hola, {user?.fullName.split(' ')[0]} 👋</h2>
+          <PeriodSelector value={period} onChange={setPeriod} tone="dark" />
         </div>
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="flex items-center gap-3 rounded-2xl bg-emerald-50 p-4">
-            <ArrowDownCircle className="h-9 w-9 shrink-0 text-emerald-700" />
-            <div className="min-w-0">
-              <p className="text-sm font-bold text-emerald-800">Entró</p>
-              <p className="truncate text-2xl font-black text-emerald-800">{formatCOP(money.income)}</p>
+
+        <p className="mt-5 text-sm font-semibold text-stone-300">Quedó en caja · {periodWords[period].toLowerCase()}</p>
+        <p className="money mt-1 text-[2.6rem] leading-none break-all lg:text-6xl">{formatCOP(money.left)}</p>
+
+        <div className="mt-5 grid grid-cols-2 gap-3 lg:max-w-xl">
+          {[
+            { label: 'Entró', value: money.income, icon: ArrowDownCircle, tone: 'text-emerald-300' },
+            { label: 'Salió', value: money.expense, icon: ArrowUpCircle, tone: 'text-red-300' },
+          ].map(({ label, value, icon: Icon, tone }) => (
+            <div key={label} className="min-w-0 rounded-2xl bg-white/10 p-3 ring-1 ring-white/10">
+              <p className={`flex items-center gap-1.5 text-sm font-bold ${tone}`}>
+                <Icon className="h-4 w-4" />
+                {label}
+              </p>
+              <p className="money mt-0.5 break-words text-lg lg:text-2xl">{formatCOP(value)}</p>
             </div>
-          </div>
-          <div className="flex items-center gap-3 rounded-2xl bg-red-50 p-4">
-            <ArrowUpCircle className="h-9 w-9 shrink-0 text-red-600" />
-            <div className="min-w-0">
-              <p className="text-sm font-bold text-red-700">Salió</p>
-              <p className="truncate text-2xl font-black text-red-700">{formatCOP(money.expense)}</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-3 rounded-2xl bg-brand-700 p-4 text-white">
-            <PiggyBank className="h-9 w-9 shrink-0" />
-            <div className="min-w-0">
-              <p className="text-sm font-bold text-brand-100">Quedó en caja</p>
-              <p className="truncate text-2xl font-black">{formatCOP(money.left)}</p>
-            </div>
-          </div>
+          ))}
         </div>
+
         <button
           type="button"
           onClick={() => onNavigate('finance')}
-          className="mt-3 inline-flex items-center gap-1 text-sm font-bold text-brand-700 hover:underline"
+          className="mt-4 inline-flex min-h-8 items-center gap-1 text-sm font-bold text-mustard hover:underline"
         >
           ¿Cuánto gané de verdad? Ver ganancias <ChevronRight className="h-4 w-4" />
         </button>
       </section>
 
+      {/* Accesos rápidos tipo app */}
+      <section className="card grid grid-cols-4 gap-1 p-3 lg:gap-3 lg:p-4">
+        {actions.map((a) => {
+          const Icon = a.icon;
+          return (
+            <button
+              key={a.label}
+              type="button"
+              onClick={() => onNavigate(a.to, a.action)}
+              className="flex flex-col items-center gap-2 rounded-2xl py-1 text-center transition-all active:scale-95 lg:flex-row lg:gap-3 lg:p-3 lg:text-left lg:hover:bg-stone-50"
+            >
+              <span className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-[1.25rem] ${a.style}`}>
+                <Icon className="h-7 w-7" />
+              </span>
+              <span className="text-xs font-bold leading-tight text-stone-800 sm:text-sm lg:text-base">{a.label}</span>
+            </button>
+          );
+        })}
+      </section>
+
       {/* Pendientes */}
       <section className="card overflow-hidden">
         <div className="flex items-center justify-between gap-3 px-5 pt-5">
-          <h2 className="text-lg font-black text-stone-900">Para atender</h2>
+          <h2 className="text-lg font-extrabold text-stone-900">Para atender</h2>
           {todo.length > 0 && <span className="badge bg-red-600 text-white">{todo.length}</span>}
         </div>
         {todo.length === 0 ? (
@@ -155,12 +148,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                     onClick={() => onNavigate(t.to)}
                     className="flex w-full items-center gap-3 px-5 py-3.5 text-left transition-colors hover:bg-stone-50"
                   >
-                    <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${t.tone}`}>
+                    <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${t.tone}`}>
                       <Icon className="h-5 w-5" />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-base font-bold text-stone-900">{t.text}</span>
-                      <span className="block truncate text-sm text-stone-500">{t.detail}</span>
+                      <span className="block break-words text-base font-bold text-stone-900">{t.text}</span>
+                      <span className="block break-words text-sm text-stone-500">{t.detail}</span>
                     </span>
                     <ChevronRight className="h-5 w-5 shrink-0 text-stone-400" />
                   </button>

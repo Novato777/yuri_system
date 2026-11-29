@@ -1,11 +1,45 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { BarChart3, Boxes, Crown, Flame, Package, ShoppingCart, Sparkles, TrendingUp } from 'lucide-react';
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useStore } from '../context/StoreContext';
 import { buildNextMonthForecast, formatCompactCOP, formatCOP } from '../utils/calculations';
 import { KpiCard } from '../components/ui/KpiCard';
 import { Panel } from '../components/ui/Panel';
 import { EmptyState } from '../components/ui/Controls';
+import { Modal } from '../components/ui/Modal';
+
+interface ProductRow {
+  id: string;
+  name: string;
+  actual: number;
+  next: number;
+}
+
+/** Barras horizontales: el nombre completo arriba y cada cifra escrita, sin textos encimados */
+const ProductBars: React.FC<{ rows: ProductRow[]; max: number }> = ({ rows, max }) => (
+  <ul className="space-y-4">
+    {rows.map((r) => (
+      <li key={r.id} className="space-y-1.5">
+        <p className="font-extrabold leading-tight break-words">{r.name}</p>
+        {(
+          [
+            ['Este mes', r.actual, 'bg-stone-500'],
+            ['Próximo', r.next, 'bg-brand-700'],
+          ] as const
+        ).map(([label, value, color]) => (
+          <div key={label} className="grid grid-cols-[4.5rem_1fr_3rem] items-center gap-2 text-sm">
+            <span className="text-stone-600">{label}</span>
+            <span className="h-3.5 overflow-hidden rounded-full bg-stone-100" aria-hidden="true">
+              <span className={`block h-full rounded-full ${color}`} style={{ width: `${max > 0 ? (value / max) * 100 : 0}%` }} />
+            </span>
+            <span className="text-right font-extrabold">{value}</span>
+          </div>
+        ))}
+      </li>
+    ))}
+  </ul>
+);
+
+const TOP = 4;
 
 export const StatsPage: React.FC = () => {
   const { orders, products, ingredients, customers } = useStore();
@@ -29,11 +63,14 @@ export const StatsPage: React.FC = () => {
       .sort((a, b) => b.total - a.total);
   }, [orders]);
 
-  const productChartData = forecast.productForecasts.map((pf) => ({
-    name: pf.product.name.split(' ').slice(0, 3).join(' '),
+  const [showAll, setShowAll] = useState(false);
+  const productRows: ProductRow[] = forecast.productForecasts.map((pf) => ({
+    id: pf.product.id,
+    name: pf.product.name,
     actual: pf.currentPacks,
-    proyectado: pf.projectedPacks,
+    next: pf.projectedPacks,
   }));
+  const maxPacks = Math.max(0, ...productRows.map((r) => Math.max(r.actual, r.next)));
 
   const toBuy = forecast.ingredientRequirements.filter((r) => r.deficit > 0).length;
 
@@ -63,7 +100,7 @@ export const StatsPage: React.FC = () => {
         <KpiCard title="Compra de insumos" value={formatCOP(forecast.totalEstimatedIngredientBudget)} subtitle="Para la producción estimada" icon={ShoppingCart} tone="amber" />
         <KpiCard
           title="Producto más vendido"
-          value={forecast.productForecasts[0]?.product.name.split(' ').slice(0, 2).join(' ') || '—'}
+          value={forecast.productForecasts[0]?.product.name || '—'}
           subtitle={`${forecast.productForecasts[0]?.currentPacks || 0} paquetes`}
           icon={Flame}
           tone="emerald"
@@ -71,36 +108,17 @@ export const StatsPage: React.FC = () => {
       </div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-        <Panel
-          className="lg:col-span-2"
-          title="Productos: este mes vs. próximo"
-          subtitle="Paquetes vendidos y demanda estimada"
-          icon={BarChart3}
-          actions={
-            <div className="flex items-center gap-3 text-xs font-semibold">
-              <span className="flex items-center gap-1.5 text-stone-700">
-                <span className="h-2.5 w-2.5 rounded-sm bg-stone-800" /> Actual
-              </span>
-              <span className="flex items-center gap-1.5 text-brand-700">
-                <span className="h-2.5 w-2.5 rounded-sm bg-brand-700" /> Próximo
-              </span>
-            </div>
-          }
-        >
-          {productChartData.length === 0 ? (
+        <Panel className="lg:col-span-2" title="Este mes y el próximo" subtitle="Paquetes por producto" icon={BarChart3}>
+          {productRows.length === 0 ? (
             <EmptyState icon={BarChart3} title="Aún no hay ventas para analizar" />
           ) : (
-            <div className="h-[240px] w-full sm:h-[260px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={productChartData} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E7E5E4" />
-                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#57534E' }} interval={0} />
-                  <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#78716C' }} />
-                  <Tooltip formatter={(v: number) => `${v} paquetes`} contentStyle={{ borderRadius: 12, border: '1px solid #E2E8F0', fontSize: 12 }} />
-                  <Bar dataKey="actual" name="Actual" fill="#57534E" radius={[6, 6, 0, 0]} />
-                  <Bar dataKey="proyectado" name="Próximo mes" fill="#C2410C" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
+            <div className="space-y-4">
+              <ProductBars rows={productRows.slice(0, TOP)} max={maxPacks} />
+              {productRows.length > TOP && (
+                <button type="button" onClick={() => setShowAll(true)} className="btn btn-outline w-full">
+                  Ver los {productRows.length} productos
+                </button>
+              )}
             </div>
           )}
         </Panel>
@@ -120,7 +138,7 @@ export const StatsPage: React.FC = () => {
               {customerRanking.map((c, idx) => (
                 <li key={c.key} className="space-y-1.5">
                   <div className="flex items-center justify-between text-sm">
-                    <span className="truncate pr-2 font-bold text-stone-900">
+                    <span className="min-w-0 pr-2 font-bold break-words text-stone-900">
                       {idx + 1}. {c.name}
                     </span>
                     <span className="shrink-0 font-extrabold text-brand-700">{formatCompactCOP(c.total)}</span>
@@ -206,8 +224,8 @@ export const StatsPage: React.FC = () => {
               <li key={req.ingredient.id} className="space-y-2 p-4">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-bold text-stone-900">{req.ingredient.name}</p>
-                    <p className="truncate text-xs text-stone-500">{req.ingredient.supplier}</p>
+                    <p className="text-sm font-bold break-words text-stone-900">{req.ingredient.name}</p>
+                    <p className="text-xs break-words text-stone-500">{req.ingredient.supplier}</p>
                   </div>
                   <span className={`badge shrink-0 ${needMore ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700'}`}>
                     {needMore ? 'Comprar' : 'Cubierto'}
@@ -244,6 +262,10 @@ export const StatsPage: React.FC = () => {
           })}
         </ul>
       </Panel>
+
+      <Modal open={showAll} onClose={() => setShowAll(false)} title="Todos los productos" subtitle="Paquetes este mes y estimado del próximo">
+        <ProductBars rows={productRows} max={maxPacks} />
+      </Modal>
     </div>
   );
 };

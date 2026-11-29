@@ -6,8 +6,8 @@ export type ModuleId =
   | 'customers'
   | 'finance'
   | 'stats'
-  | 'store'
-  | 'updates';
+  | 'updates'
+  | 'help';
 
 export type TimePeriod = 'daily' | 'weekly' | 'monthly';
 
@@ -18,6 +18,13 @@ export interface IngredientPurchase {
   unitCost: number;
   totalCost: number;
   supplier: string;
+  notes?: string;
+}
+
+export interface IngredientUsage {
+  id: string;
+  date: string; // YYYY-MM-DD
+  quantity: number;
   notes?: string;
 }
 
@@ -32,6 +39,7 @@ export interface Ingredient {
   supplier: string;
   lastUpdated: string;
   purchaseHistory: IngredientPurchase[];
+  usageHistory: IngredientUsage[];
 }
 
 export interface RecipeItem {
@@ -159,4 +167,6 @@ export interface BusinessConfig {
   storeSlogan: string;
   deliveryFee: number;
   freeDeliveryFrom: number;
+  /** Cambia cada vez que se sube un logo; vacío = sin logo */
+  logoVersion: string;
 }

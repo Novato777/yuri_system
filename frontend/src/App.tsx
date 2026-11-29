@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { ModuleId } from './types';
 import { StoreProvider, useStore } from './context/StoreContext';
 import { AppLayout } from './components/layout/AppLayout';
@@ -9,41 +9,24 @@ import { OrdersPage } from './pages/OrdersPage';
 import { CustomersPage } from './pages/CustomersPage';
 import { FinancePage } from './pages/FinancePage';
 import { StatsPage } from './pages/StatsPage';
-import { StorefrontPage } from './pages/StorefrontPage';
+import { HelpPage } from './pages/HelpPage';
 import { UpdatesPage } from './pages/UpdatesPage';
 import { LoginPage } from './pages/LoginPage';
+import { SuperAdminPage } from './pages/SuperAdminPage';
+import { ForcePasswordChangePage } from './pages/ForcePasswordChangePage';
 
 /** Acción que se abre directamente al llegar a un módulo (ej. el formulario de venta). */
 export type QuickAction = 'sale' | 'income' | 'expense' | 'new-order' | 'buy-ingredient';
 
-function getInitialModule(): ModuleId {
-  if (typeof window !== 'undefined' && window.location.hash === '#tienda') {
-    return 'store';
-  }
-  return 'dashboard';
-}
-
 const AppShell: React.FC = () => {
-  const { user, authReady } = useStore();
-  const [activeModule, setActiveModule] = useState<ModuleId>(getInitialModule);
+  const { user, authReady, mustChangePassword } = useStore();
+  const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
   const [action, setAction] = useState<QuickAction | null>(null);
-
-  useEffect(() => {
-    const onHashChange = () => {
-      if (window.location.hash === '#tienda') setActiveModule('store');
-    };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
-  }, []);
+  const [superAdmin, setSuperAdmin] = useState(false);
 
   const handleNavigate = (module: ModuleId, quick?: QuickAction) => {
     setActiveModule(module);
     setAction(quick ?? null);
-    if (module === 'store') {
-      window.history.replaceState(null, '', '#tienda');
-    } else if (window.location.hash === '#tienda') {
-      window.history.replaceState(null, '', window.location.pathname);
-    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -60,14 +43,16 @@ const AppShell: React.FC = () => {
     );
   }
 
-  // Public Online Storefront: accessible to any customer without login
-  if (activeModule === 'store') {
-    return <StorefrontPage onBackToAdmin={() => handleNavigate('dashboard')} />;
+  if (!user) {
+    if (superAdmin) {
+      return <SuperAdminPage onExit={() => setSuperAdmin(false)} />;
+    }
+    return <LoginPage onOpenSuperAdmin={() => setSuperAdmin(true)} />;
   }
 
-  // Admin panel requires authenticated session
-  if (!user) {
-    return <LoginPage onOpenStore={() => handleNavigate('store')} />;
+  // Primera entrada con la contraseña inicial: obligatorio cambiarla
+  if (mustChangePassword) {
+    return <ForcePasswordChangePage />;
   }
 
   return (
@@ -80,6 +65,7 @@ const AppShell: React.FC = () => {
       {activeModule === 'finance' && <FinancePage />}
       {activeModule === 'stats' && <StatsPage />}
       {activeModule === 'updates' && <UpdatesPage />}
+      {activeModule === 'help' && <HelpPage />}
     </AppLayout>
   );
 };

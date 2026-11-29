@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "start": "tsx src/index.ts",
+    "start": "tsx src/index.ts --prod",
+    "superadmin": "tsx src/scripts/create-superadmin.ts",
+    "demo": "tsx src/scripts/demo.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
