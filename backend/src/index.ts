@@ -32,12 +32,15 @@ import {
 } from './auth';
 import type { Role } from './auth';
 import { createSuperAdminRouter } from './superadmin';
+import { createPushRouter, initPush, notifyStoreOrder, startReminders } from './notifications';
+import { startKeepAlive } from './keepAlive';
 import { calculateProductCost, getCurrentTime, getEffectivePrice, getTodayISO } from './shared/calculations';
 import { Order, OrderItem } from './shared/types';
 
 // Base vacía: sin usuarios ni datos de ejemplo. El super admin se crea con `npm run superadmin`
 initSchema();
 ensureConfig();
+const pushPublicKey = initPush();
 
 const app = express();
 const PORT = Number(process.env.PORT || 4000);
@@ -295,6 +298,8 @@ function requirePasswordChanged(req: Request, res: Response, next: NextFunction)
 }
 const admin = [requireAuth, requirePasswordChanged];
 
+app.use('/api/push', ...admin, createPushRouter(pushPublicKey));
+
 /* ==================== PUBLIC STOREFRONT API ==================== */
 
 app.get('/api/public/store', (_req, res) => {
@@ -465,7 +470,10 @@ app.post('/api/public/orders', publicOrderLimiter, publicOrderGlobalLimiter, (re
     return;
   }
   try {
+    const productsBefore = getProducts(false);
     const order = createOrderInDb(parsed.data, true);
+    // Aviso al celular del negocio, sin hacer esperar al comprador
+    notifyStoreOrder(order, productsBefore, getProducts(false));
     // El cliente solo recibe su resumen: el pedido interno incluye el costo de producción
     res.status(201).json({
       order: {
@@ -1304,16 +1312,16 @@ if (fs.existsSync(distDir)) {
       maxAge: '1h',
       dotfiles: 'ignore',
       setHeaders: (res, file) => {
-        if (file.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
+        if (file.endsWith('.html') || file.endsWith('sw.js')) res.setHeader('Cache-Control', 'no-cache');
       },
     })
   );
-  // El sistema vive en /panel/ y la tienda en la raíz: son dos aplicaciones distintas
-  app.get(['/panel', '/panel/{*splat}'], (_req, res) => {
-    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
-    res.sendFile(path.join(distDir, 'panel', 'index.html'));
+  // El sistema vive en la raíz y la tienda en /tienda/: son dos aplicaciones distintas
+  app.get(['/tienda', '/tienda/{*splat}'], (_req, res) => {
+    res.sendFile(path.join(distDir, 'tienda', 'index.html'));
   });
   app.get('/{*splat}', (_req, res) => {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     res.sendFile(path.join(distDir, 'index.html'));
   });
 }
@@ -1338,6 +1346,8 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
 });
 
 app.listen(PORT, HOST, () => {
+  startReminders();
+  startKeepAlive();
   console.log(`[PrimeCore API] Servidor listo en http://localhost:${PORT} (${IS_PRODUCTION ? 'producción' : 'desarrollo'})`);
   if (IS_PRODUCTION && !process.env.TRUST_PROXY) {
     console.warn('[PrimeCore API] Aviso: si usas un hosting con proxy, define TRUST_PROXY=1 para que los límites de intentos funcionen por cliente.');

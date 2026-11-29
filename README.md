@@ -24,11 +24,21 @@ Sistema_Yuri/
 5. **Clientes Estrella:** volumen semanal/mensual por cliente y recordatorios por WhatsApp.
 6. **Ganancias y Créditos:** estado de resultados, punto de equilibrio y simulador de abonos extra a capital.
 7. **Pronóstico:** ventas del próximo mes e insumos a comprar según recetas y stock.
-8. **Tienda Online (`/`):** aplicación aparte, pública y sin login; logo y datos del negocio, carrito, domicilio o recoger en punto y mensaje a WhatsApp.
+8. **Tienda Online (`/tienda/`):** aplicación aparte, pública y sin login; logo y datos del negocio, carrito, domicilio o recoger en punto y mensaje a WhatsApp.
 9. **Novedades:** hoja de ruta de futuras mejoras.
 10. **Apoyo:** explicación sencilla de cada módulo.
 
-El sistema administrativo vive en **`/panel/`**. La tienda no tiene enlaces hacia él ni carga su código.
+El sistema administrativo vive en la raíz **`/`** (abre el login). La tienda no tiene enlaces hacia él ni carga su código.
+
+## Notificaciones al celular
+
+- Se activan en el menú, opción **Notificaciones**. Avisan pedidos nuevos de la tienda, productos agotados o por acabarse y cuotas que vencen hoy o mañana.
+- Requieren **HTTPS** (o localhost). En iPhone hay que agregar antes la página a la pantalla de inicio.
+- Con el sistema abierto suena un timbre propio; cerrado, el tono de notificaciones del celular.
+- Las claves se generan solas y se guardan en la base de datos. Opcional: `VAPID_SUBJECT=mailto:tu-correo`.
+- Los recordatorios de cuotas necesitan que el servidor esté encendido (un hosting que se duerma no los envía).
+
+---
 
 ## Seguridad
 
@@ -68,8 +78,8 @@ frontend/
 ├── index.html
 ├── public/images/            # Fotos de productos
 └── src/
-    ├── App.tsx  main.tsx  index.css   # Sistema (entra por panel/index.html)
-    ├── store/                # Tienda pública (entra por index.html)
+    ├── App.tsx  main.tsx  index.css   # Sistema (entra por index.html)
+    ├── store/                # Tienda pública (entra por tienda/index.html)
     ├── services/api.ts       # Cliente HTTP con JWT (usa VITE_API_URL)
     ├── context/StoreContext.tsx
     ├── components/           # layout/ y ui/
@@ -92,7 +102,7 @@ npm run install:all     # instala backend, frontend y raíz
 npm run dev             # levanta API (4000) y web (5173) juntos
 ```
 
-- Tienda: http://localhost:5173/  ·  Panel: http://localhost:5173/panel/  ·  API: http://localhost:4000/api/health
+- Sistema: http://localhost:5173/  ·  Tienda: http://localhost:5173/tienda/  ·  API: http://localhost:4000/api/health
 
 También se puede trabajar cada app por separado: `npm run dev --prefix backend` y `npm run dev --prefix frontend`.
 
@@ -110,7 +120,7 @@ El sistema no trae usuarios, contraseñas ni datos de ejemplo.
 
    Tú eliges el usuario y la contraseña (o dejas que genere una aleatoria). No quedan escritos en ningún archivo; solo se guarda su versión cifrada. Guárdalos en un gestor de contraseñas. Si los olvidas, ejecuta el comando otra vez para reemplazarlos.
 
-2. Abre `/panel/` y, en la pantalla de inicio de sesión, **haz doble clic (o doble toque) en el logo**.
+2. Abre `/` y, en la pantalla de inicio de sesión, **haz doble clic (o doble toque) en el logo**.
 3. Entra como super administrador y **crea a la persona** que usará el sistema. Se genera una contraseña temporal que se muestra una sola vez.
 4. Esa persona entra por el inicio de sesión normal, crea su propia contraseña y completa **Datos de mi negocio** (WhatsApp, dirección y domicilio).
 
@@ -156,7 +166,7 @@ npm install
 npm run build        # genera frontend/dist
 ```
 
-Variable de build: `VITE_API_URL=https://api.tudominio.com` (URL del backend, sin `/` final). Configura las redirecciones: `/panel/*` → `/panel/index.html` y el resto → `/index.html`. No guardes en caché los archivos `.html`.
+Variable de build: `VITE_API_URL=https://api.tudominio.com` (URL del backend, sin `/` final). Configura las redirecciones: `/tienda/*` → `/tienda/index.html` y el resto → `/index.html`. No guardes en caché los archivos `.html`.
 
 ### Opción B — Un solo servidor
 

@@ -2,14 +2,14 @@ import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
-/** En desarrollo, "/panel" (sin barra final) debe abrir el sistema y no la tienda */
-const panelSlash: Plugin = {
-  name: 'panel-slash',
+/** En desarrollo, "/tienda" (sin barra final) debe abrir la tienda y no el sistema */
+const tiendaSlash: Plugin = {
+  name: 'tienda-slash',
   configureServer(server) {
     // Tipos sueltos: el frontend no incluye los tipos de Node
     server.middlewares.use((req: any, res: any, next: () => void) => {
-      if (req.url === '/panel') {
-        res.writeHead(302, { Location: '/panel/' });
+      if (req.url === '/tienda') {
+        res.writeHead(302, { Location: '/tienda/' });
         res.end();
         return;
       }
@@ -19,11 +19,11 @@ const panelSlash: Plugin = {
 };
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), panelSlash],
+  plugins: [react(), tailwindcss(), tiendaSlash],
   build: {
     rollupOptions: {
-      // Dos aplicaciones separadas: la tienda (/) y el sistema (/panel/)
-      input: { tienda: 'index.html', panel: 'panel/index.html' },
+      // Dos aplicaciones separadas: el sistema (/) y la tienda (/tienda/)
+      input: { panel: 'index.html', tienda: 'tienda/index.html' },
     },
   },
   server: {

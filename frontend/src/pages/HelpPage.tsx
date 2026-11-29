@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   BarChart3,
+  Bell,
   Boxes,
   ChevronDown,
   ClipboardList,
@@ -129,6 +130,17 @@ const TOPICS: Topic[] = [
       'Abre el menú y toca “Datos de mi negocio”.',
       'Agrega la foto de tu logo.',
       'Escribe nombre, WhatsApp, dirección y valor del domicilio. Toca “Guardar”.',
+    ],
+  },
+  {
+    title: 'Notificaciones',
+    icon: Bell,
+    color: 'bg-red-700',
+    what: 'El celular te avisa cuando pasa algo importante.',
+    steps: [
+      'Abre el menú, toca “Notificaciones” y luego “Activar”. Acepta el permiso.',
+      'Te avisa de pedidos nuevos, productos por acabarse y cuotas por pagar.',
+      'Para abrirlo como una app: en Chrome toca ⋮ y “Agregar a pantalla principal”.',
     ],
   },
   {

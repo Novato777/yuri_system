@@ -12,6 +12,7 @@ import {
   Product,
 } from '../types';
 import { apiRequest, getAuthToken, setAuthToken, UNAUTHORIZED_EVENT } from '../services/api';
+import { disablePush } from '../services/push';
 
 export interface AuthUser {
   userId: string;
@@ -35,11 +36,13 @@ interface StoreContextValue extends AppState {
   // Auth & Connection status
   user: AuthUser | null;
   authReady: boolean;
+  /** true cuando ya llegaron los datos del negocio (no el estado vacío inicial) */
+  dataReady: boolean;
   syncError: string | null;
   /** true cuando el usuario aún usa la contraseña inicial y debe cambiarla antes de continuar */
   mustChangePassword: boolean;
   login: (username: string, password: string) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   refreshState: () => Promise<void>;
 
@@ -144,6 +147,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [state, setState] = useState<AppState>(emptyState);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [dataReady, setDataReady] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [mustChangePassword, setMustChangePassword] = useState(false);
 
@@ -153,6 +157,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setUser(null);
       setMustChangePassword(false);
       setState(emptyState);
+      setDataReady(false);
     };
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
@@ -172,6 +177,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const loadAdminState = useCallback(async () => {
     const full = await apiRequest<AppState>('/api/state');
     setState(full);
+    setDataReady(true);
     setSyncError(null);
   }, []);
 
@@ -205,6 +211,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             if (!active) return;
             setUser(me.user);
             setState(full);
+            setDataReady(true);
             setSyncError(null);
           }
         } catch {
@@ -246,11 +253,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     await loadAdminState();
   };
 
-  const logout: StoreContextValue['logout'] = () => {
+  const logout: StoreContextValue['logout'] = async () => {
+    // Un equipo sin sesión no debe seguir recibiendo avisos (se intenta antes de borrar la sesión)
+    await Promise.race([disablePush().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 3000))]);
     setAuthToken(null);
     setUser(null);
     setMustChangePassword(false);
     setState(emptyState);
+      setDataReady(false);
     void loadPublicStore();
   };
 
@@ -352,6 +362,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ...state,
         user,
         authReady,
+        dataReady,
         syncError,
         login,
         logout,

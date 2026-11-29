@@ -5,6 +5,7 @@ import {
   Check,
   ArrowDownCircle,
   ArrowUpCircle,
+  Bell,
   ChevronRight,
   LayoutGrid,
   Plus,
@@ -29,6 +30,7 @@ import type { QuickAction } from '../../App';
 import { useStore } from '../../context/StoreContext';
 import { BrandLogo } from '../ui/BrandLogo';
 import { Modal } from '../ui/Modal';
+import { NotificationSettings } from '../NotificationSettings';
 import { ChangePasswordForm } from '../ChangePasswordForm';
 import { BusinessSettingsForm } from '../BusinessSettingsForm';
 
@@ -54,6 +56,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ activeModule, onNavigate, 
   const [copiedLink, setCopiedLink] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [noticesOpen, setNoticesOpen] = useState(false);
 
   const pendingOrders = orders.filter((o) => o.status === 'Pendiente' || o.status === 'En Preparación').length;
   const lowStock =
@@ -104,8 +107,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ activeModule, onNavigate, 
     setMenuOpen(false);
   };
 
-  // La tienda es una aplicación aparte, en la raíz del sitio
-  const storeUrl = `${window.location.origin}/`;
+  // La tienda es una aplicación aparte, en /tienda/
+  const storeUrl = `${window.location.origin}/tienda/`;
   const openStore = () => window.open(storeUrl, '_blank', 'noopener,noreferrer');
 
   const copyStoreLink = () => {
@@ -118,6 +121,14 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ activeModule, onNavigate, 
   const accountActions: { label: string; icon: NavItem['icon']; onClick: () => void; danger?: boolean }[] = [
     { label: 'Ver mi tienda (se abre aparte)', icon: ExternalLink, onClick: openStore },
     { label: copiedLink ? '¡Enlace copiado!' : 'Copiar enlace de mi tienda', icon: copiedLink ? Check : Link2, onClick: copyStoreLink },
+    {
+      label: 'Notificaciones',
+      icon: Bell,
+      onClick: () => {
+        setNoticesOpen(true);
+        setMenuOpen(false);
+      },
+    },
     {
       label: 'Datos de mi negocio',
       icon: Settings,
@@ -189,6 +200,10 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ activeModule, onNavigate, 
         <button type="button" onClick={openStore} className="btn btn-outline w-full">
           <Store className="h-5 w-5" />
           Ver mi tienda
+        </button>
+        <button type="button" onClick={() => setNoticesOpen(true)} className="btn btn-outline w-full">
+          <Bell className="h-5 w-5" />
+          Notificaciones
         </button>
         <button type="button" onClick={copyStoreLink} className="btn btn-soft w-full">
           {copiedLink ? <Check className="h-5 w-5" /> : <Link2 className="h-5 w-5" />}
@@ -454,6 +469,10 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ activeModule, onNavigate, 
           </div>
         </div>
       )}
+
+      <Modal open={noticesOpen} onClose={() => setNoticesOpen(false)} title="Notificaciones" maxWidth="sm">
+        {noticesOpen && <NotificationSettings />}
+      </Modal>
 
       <Modal open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Datos de mi negocio">
         {settingsOpen && <BusinessSettingsForm onDone={() => setSettingsOpen(false)} />}

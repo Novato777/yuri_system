@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Notifications, takeInitialModule } from './components/Notifications';
 import { ModuleId } from './types';
 import { StoreProvider, useStore } from './context/StoreContext';
 import { AppLayout } from './components/layout/AppLayout';
@@ -20,7 +21,7 @@ export type QuickAction = 'sale' | 'income' | 'expense' | 'new-order' | 'buy-ing
 
 const AppShell: React.FC = () => {
   const { user, authReady, mustChangePassword } = useStore();
-  const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
+  const [activeModule, setActiveModule] = useState<ModuleId>(takeInitialModule);
   const [action, setAction] = useState<QuickAction | null>(null);
   const [superAdmin, setSuperAdmin] = useState(false);
 
@@ -57,6 +58,7 @@ const AppShell: React.FC = () => {
 
   return (
     <AppLayout activeModule={activeModule} onNavigate={handleNavigate}>
+      <Notifications onNavigate={handleNavigate} />
       {activeModule === 'dashboard' && <DashboardPage onNavigate={handleNavigate} />}
       {activeModule === 'inventory' && <InventoryPage action={action} onActionHandled={clearAction} />}
       {activeModule === 'cash' && <CashPage action={action} onActionHandled={clearAction} />}
