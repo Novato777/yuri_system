@@ -20,14 +20,14 @@ import { ForcePasswordChangePage } from './pages/ForcePasswordChangePage';
 /** Acción que se abre directamente al llegar a un módulo (ej. el formulario de venta). */
 export type QuickAction = 'sale' | 'income' | 'expense' | 'new-order' | 'buy-ingredient';
 
-/** La presentación tiene su propia dirección; el login y el sistema siguen en "/" */
-const isLanding = /^\/presentacion\/?$/.test(window.location.pathname);
+/** Cada pantalla pública tiene su dirección; el login y el sistema siguen en "/" */
+const route = window.location.pathname.replace(/\/$/, '');
+const exitSuperAdmin = () => window.location.assign('/');
 
 const AppShell: React.FC = () => {
   const { user, authReady, mustChangePassword } = useStore();
   const [activeModule, setActiveModule] = useState<ModuleId>(takeInitialModule);
   const [action, setAction] = useState<QuickAction | null>(null);
-  const [superAdmin, setSuperAdmin] = useState(false);
 
   const handleNavigate = (module: ModuleId, quick?: QuickAction) => {
     setActiveModule(module);
@@ -48,12 +48,7 @@ const AppShell: React.FC = () => {
     );
   }
 
-  if (!user) {
-    if (superAdmin) {
-      return <SuperAdminPage onExit={() => setSuperAdmin(false)} />;
-    }
-    return <LoginPage onOpenSuperAdmin={() => setSuperAdmin(true)} />;
-  }
+  if (!user) return <LoginPage />;
 
   // Primera entrada con la contraseña inicial: obligatorio cambiarla
   if (mustChangePassword) {
@@ -76,10 +71,16 @@ const AppShell: React.FC = () => {
   );
 };
 
+const Screen: React.FC = () => {
+  if (route === '/presentacion') return <LandingPage />;
+  if (route === '/superadmin') return <SuperAdminPage onExit={exitSuperAdmin} />;
+  return <AppShell />;
+};
+
 export function App() {
   return (
     <StoreProvider>
-      {isLanding ? <LandingPage /> : <AppShell />}
+      <Screen />
     </StoreProvider>
   );
 }

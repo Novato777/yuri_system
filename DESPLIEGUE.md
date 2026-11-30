@@ -60,7 +60,7 @@ En `CORS_ORIGIN` escribe la dirección de Vercel, por ejemplo `https://tu-proyec
 El super administrador se crea solo al arrancar, con `SUPERADMIN_USERNAME` y `SUPERADMIN_PASSWORD`.
 Si no cumplen las reglas, el registro (**Logs**) de Render muestra `[Super admin] NO se creó` y el motivo.
 
-1. En la web, haz **doble toque en el logo** del login y entra como super administrador.
+1. En la web, abre la dirección terminada en `/superadmin` y entra como super administrador.
 2. Crea el usuario del cliente y entrégale la contraseña temporal.
 3. El cliente entra, cambia su contraseña y completa **Datos de mi negocio** (logo, WhatsApp, dirección, domicilio).
 
