@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useState } from 'react';
 import { Notifications, takeInitialModule } from './components/Notifications';
 import { ModuleId } from './types';
 import { StoreProvider, useStore } from './context/StoreContext';
@@ -20,13 +20,14 @@ import { ForcePasswordChangePage } from './pages/ForcePasswordChangePage';
 /** Acción que se abre directamente al llegar a un módulo (ej. el formulario de venta). */
 export type QuickAction = 'sale' | 'income' | 'expense' | 'new-order' | 'buy-ingredient';
 
+/** La presentación tiene su propia dirección; el login y el sistema siguen en "/" */
+const isLanding = /^\/presentacion\/?$/.test(window.location.pathname);
+
 const AppShell: React.FC = () => {
   const { user, authReady, mustChangePassword } = useStore();
   const [activeModule, setActiveModule] = useState<ModuleId>(takeInitialModule);
   const [action, setAction] = useState<QuickAction | null>(null);
   const [superAdmin, setSuperAdmin] = useState(false);
-  const [landing, setLanding] = useState(false);
-  const closeLanding = useCallback(() => setLanding(false), []);
 
   const handleNavigate = (module: ModuleId, quick?: QuickAction) => {
     setActiveModule(module);
@@ -51,8 +52,7 @@ const AppShell: React.FC = () => {
     if (superAdmin) {
       return <SuperAdminPage onExit={() => setSuperAdmin(false)} />;
     }
-    if (landing) return <LandingPage onBack={closeLanding} />;
-    return <LoginPage onOpenSuperAdmin={() => setSuperAdmin(true)} onOpenLanding={() => setLanding(true)} />;
+    return <LoginPage onOpenSuperAdmin={() => setSuperAdmin(true)} />;
   }
 
   // Primera entrada con la contraseña inicial: obligatorio cambiarla
@@ -79,7 +79,7 @@ const AppShell: React.FC = () => {
 export function App() {
   return (
     <StoreProvider>
-      <AppShell />
+      {isLanding ? <LandingPage /> : <AppShell />}
     </StoreProvider>
   );
 }

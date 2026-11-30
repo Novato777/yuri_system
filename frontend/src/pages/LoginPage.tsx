@@ -5,10 +5,9 @@ import { BrandLogo } from '../components/ui/BrandLogo';
 
 interface LoginPageProps {
   onOpenSuperAdmin: () => void;
-  onOpenLanding: () => void;
 }
 
-export const LoginPage: React.FC<LoginPageProps> = ({ onOpenSuperAdmin, onOpenLanding }) => {
+export const LoginPage: React.FC<LoginPageProps> = ({ onOpenSuperAdmin }) => {
   const { login, config } = useStore();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -100,10 +99,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onOpenSuperAdmin, onOpenLa
           </div>
         </form>
 
-        <button type="button" onClick={onOpenLanding} className="btn btn-outline w-full">
+        <a href="/presentacion" className="btn btn-outline w-full">
           <Info className="h-5 w-5 text-brand-700" />
           Ver página
-        </button>
+        </a>
 
       </div>
         </div>

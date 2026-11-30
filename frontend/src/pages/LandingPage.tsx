@@ -38,17 +38,9 @@ const STEPS: { title: string; text: string }[] = [
   { title: 'Ves cómo vas', text: 'El inventario y las cuentas se actualizan para que decidas con datos.' },
 ];
 
-/** Presentación del sistema. Se abre desde el login; el enlace principal sigue siendo el login. */
-export const LandingPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
+/** Presentación del sistema, en /presentacion. */
+export const LandingPage: React.FC = () => {
   const { config } = useStore();
-
-  // El botón "atrás" de Android vuelve al login en vez de salir de la página
-  useEffect(() => {
-    window.scrollTo(0, 0);
-    window.history.pushState({ landing: true }, '');
-    window.addEventListener('popstate', onBack);
-    return () => window.removeEventListener('popstate', onBack);
-  }, [onBack]);
 
   // La barra del navegador en el celular toma el color de la portada
   useEffect(() => {
@@ -60,8 +52,6 @@ export const LandingPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     };
   }, []);
 
-  const goToLogin = () => window.history.back();
-
   return (
     <div className="landing">
       <div className="landing-night pt-safe">
@@ -70,9 +60,9 @@ export const LandingPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
             {config.logoVersion ? <img src={logoUrl(config.logoVersion)} alt="" /> : <Factory size={28} strokeWidth={1.75} aria-hidden />}
             Mi Fábrica
           </div>
-          <button type="button" onClick={goToLogin} className="landing-btn landing-btn-line">
+          <a href="/" className="landing-btn landing-btn-line">
             Iniciar sesión
-          </button>
+          </a>
         </header>
 
         <div className="landing-wrap landing-hero">
@@ -82,9 +72,9 @@ export const LandingPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
               Un sistema para fábricas de carne de hamburguesa. Recibe pedidos en línea y lleva ventas, inventario, clientes y dinero desde el
               celular o el computador.
             </p>
-            <button type="button" onClick={goToLogin} className="landing-btn landing-btn-solid">
+            <a href="/" className="landing-btn landing-btn-solid">
               Entrar al sistema
-            </button>
+            </a>
           </div>
         </div>
 
@@ -150,9 +140,9 @@ export const LandingPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
               <p>Es privado. Solo entran las personas con usuario y contraseña.</p>
             </div>
           </div>
-          <button type="button" onClick={goToLogin} className="landing-btn landing-btn-solid" style={{ marginTop: '2.5rem' }}>
+          <a href="/" className="landing-btn landing-btn-solid" style={{ marginTop: '2.5rem' }}>
             Entrar al sistema
-          </button>
+          </a>
         </section>
         <footer className="landing-wrap landing-footer">© {new Date().getFullYear()} Mi Fábrica</footer>
       </div>

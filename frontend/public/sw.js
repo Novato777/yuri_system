@@ -3,10 +3,10 @@
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
 
-/** Ventanas del sistema (la tienda, en /tienda/, no cuenta) */
+/** Ventanas del sistema (la tienda y la presentación no cuentan) */
 async function systemWindows() {
   const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-  return all.filter((c) => !new URL(c.url).pathname.startsWith('/tienda'));
+  return all.filter((c) => !/^\/(tienda|presentacion)/.test(new URL(c.url).pathname));
 }
 
 self.addEventListener('push', (event) => {
