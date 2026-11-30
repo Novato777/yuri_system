@@ -120,11 +120,11 @@ El sistema no trae usuarios, contraseñas ni datos de ejemplo.
 
    Tú eliges el usuario y la contraseña (o dejas que genere una aleatoria). No quedan escritos en ningún archivo; solo se guarda su versión cifrada. Guárdalos en un gestor de contraseñas. Si los olvidas, ejecuta el comando otra vez para reemplazarlos.
 
-2. Abre `/superadmin`.
+2. Abre `/superadmin`, o haz **doble clic (o doble toque) en el logo** del inicio de sesión.
 3. Entra como super administrador y **crea a la persona** que usará el sistema. Se genera una contraseña temporal que se muestra una sola vez.
 4. Esa persona entra por el inicio de sesión normal, crea su propia contraseña y completa **Datos de mi negocio** (WhatsApp, dirección y domicilio).
 
-> El login no enlaza a `/superadmin`; la protección real es la contraseña del super administrador.
+> El doble clic solo oculta la entrada de la vista; la protección real es la contraseña del super administrador.
 
 ### Datos de demostración (opcional)
 

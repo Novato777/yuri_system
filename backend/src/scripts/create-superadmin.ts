@@ -69,7 +69,7 @@ async function main() {
   }
 
   await saveSuperAdmin(username, password);
-  console.log('✓ Super administrador guardado. Entra en la dirección /superadmin de la web.\n');
+  console.log('✓ Super administrador guardado. Entra en /superadmin o con doble clic en el logo del inicio de sesión.\n');
 }
 
 main().then(() => db.close()).catch((err) => {

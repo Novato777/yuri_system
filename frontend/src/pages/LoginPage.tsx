@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Lock, LogIn, ShieldCheck, Info, User } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { BrandLogo } from '../components/ui/BrandLogo';
@@ -9,6 +9,14 @@ export const LoginPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Se cuentan los toques a mano porque en algunos celulares el evento "doble clic" no llega
+  const lastTap = useRef(0);
+  const handleLogoTap = () => {
+    const now = Date.now();
+    if (now - lastTap.current < 500) window.location.assign('/superadmin');
+    lastTap.current = now;
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -27,7 +35,9 @@ export const LoginPage: React.FC = () => {
     <div className="flex min-h-dvh flex-col bg-cream text-stone-900 lg:items-center lg:justify-center lg:py-10">
       <div className="flex w-full flex-1 flex-col lg:max-w-md lg:flex-none">
         <div className="ember flex flex-col items-center rounded-b-[2.5rem] px-6 pb-16 pt-[max(3rem,env(safe-area-inset-top))] text-center lg:rounded-[2.5rem]">
-          <BrandLogo light />
+          <div onClick={handleLogoTap} className="touch-manipulation">
+            <BrandLogo light />
+          </div>
           <h1 className="mt-7 text-3xl font-extrabold leading-tight">Hola de nuevo</h1>
           <p className="mt-2 text-sm text-stone-200">Entra para ver cómo va {config.businessName}.</p>
         </div>
