@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Manual de Uso — PrimeCore Gestión Cárnica</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 0;
+    }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      font-family: 'Inter', -apple-system, sans-serif;
+      color: #0F172A;
+      background: #FFFFFF;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .page {
+      width: 210mm;
+      height: 297mm;
+      padding: 18mm 20mm 18mm 20mm;
+      position: relative;
+      page-break-after: always;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
+      background: #FFFFFF;
+    }
+    .font-display {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+    }
+    
+    /* Header & Footer styling for pages 2, 3, 4 */
+    .page-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-bottom: 12px;
+      border-bottom: 1.5px solid #E2E8F0;
+      margin-bottom: 18px;
+    }
+    .header-logo {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .header-badge {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #2563EB;
+      background: #EFF6FF;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid #DBEAFE;
+    }
+    .page-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-top: 10px;
+      border-top: 1px solid #E2E8F0;
+      font-size: 10px;
+      color: #64748B;
+      font-weight: 500;
+    }
+
+    /* Cards & Components */
+    .card {
+      background: #FFFFFF;
+      border: 1px solid #E2E8F0;
+      border-radius: 14px;
+      padding: 14px 16px;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+    }
+    .card-highlight {
+      background: #F8FAFC;
+      border: 1.5px solid #CBD5E1;
+      border-radius: 14px;
+      padding: 14px 16px;
+    }
+    .card-dark {
+      background: #0B1120;
+      color: #FFFFFF;
+      border-radius: 16px;
+      padding: 22px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 10.5px;
+      font-weight: 700;
+    }
+    .badge-blue { background: #EFF6FF; color: #1D4ED8; border: 1px solid #BFDBFE; }
+    .badge-green { background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; }
+    .badge-amber { background: #FFFBEB; color: #B45309; border: 1px solid #FDE68A; }
+    .badge-orange { background: #FFF7ED; color: #C2410C; border: 1px solid #FED7AA; }
+
+    /* Module layout */
+    .module-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    .module-item {
+      background: #FFFFFF;
+      border: 1.5px solid #E2E8F0;
+      border-radius: 14px;
+      padding: 14px;
+      position: relative;
+    }
+    .module-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+    .module-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      flex-shrink: 0;
+    }
+    .module-title {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-weight: 800;
+      font-size: 13.5px;
+      color: #0F172A;
+      line-height: 1.2;
+    }
+    .module-subtitle {
+      font-size: 10.5px;
+      color: #64748B;
+      font-weight: 500;
+    }
+    .feature-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin-top: 8px;
+    }
+    .feature-list li {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+      font-size: 11px;
+      color: #334155;
+      line-height: 1.35;
+    }
+    .feature-bullet {
+      color: #2563EB;
+      font-weight: 800;
+      font-size: 13px;
+      line-height: 1;
+      margin-top: 1px;
+    }
+    .pro-tip {
+      background: #F0FDF4;
+      border-left: 3px solid #10B981;
+      padding: 6px 10px;
+      border-radius: 0 8px 8px 0;
+      font-size: 10.5px;
+      color: #065F46;
+      margin-top: 8px;
+    }
+    .pro-tip strong { color: #047857; }
+
+    /* Flow step styling */
+    .step-box {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      background: #FFFFFF;
+      border: 1.5px solid #E2E8F0;
+      border-radius: 12px;
+      padding: 12px;
+    }
+    .step-num {
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
+      background: #0B1120;
+      color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 12px;
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ==================== PÁGINA 1: PORTADA & BIENVENIDA ==================== -->
+  <div class="page" style="background: linear-gradient(170deg, #0B1120 0%, #0F172A 60%, #172554 100%); color: #FFFFFF;">
+    <div>
+      <!-- Top Bar -->
+      <div style="display: flex; justify-content: space-between; align-items: center; padding-bottom: 20px; border-bottom: 1px solid rgba(255,255,255,0.12);">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <div style="width: 38px; height: 38px; background: linear-gradient(135deg, #2563EB, #1D4ED8); border-radius: 10px; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 18px; color: #FFF; box-shadow: 0 4px 12px rgba(37,99,235,0.4);">
+            🥩
+          </div>
+          <div>
+            <div class="font-display" style="font-weight: 800; font-size: 16px; letter-spacing: -0.02em;">Prime<span style="color: #60A5FA;">Core</span></div>
+            <div style="font-size: 10px; color: #94A3B8; letter-spacing: 0.05em; text-transform: uppercase;">Gestión Cárnica Inteligente</div>
+          </div>
+        </div>
+        <div style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); padding: 5px 12px; border-radius: 999px; font-size: 11px; font-weight: 700; color: #93C5FD;">
+          Manual Práctico de Usuario · 2026
+        </div>
+      </div>
+
+      <!-- Hero Header -->
+      <div style="margin-top: 45px; max-width: 580px;">
+        <span style="background: rgba(37,99,235,0.25); color: #93C5FD; border: 1px solid rgba(96,165,250,0.3); padding: 4px 12px; border-radius: 999px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;">
+          Diseñado para Fábrica de Carnes Yuri
+        </span>
+        <h1 class="font-display" style="font-size: 34px; font-weight: 800; line-height: 1.15; margin-top: 14px; letter-spacing: -0.03em;">
+          Guía Rápida para Controlar tu Fábrica, Tus Costos y Tus Ganancias
+        </h1>
+        <p style="font-size: 14px; color: #CBD5E1; margin-top: 14px; line-height: 1.6;">
+          Este manual te explica de forma clara, directa y sin palabras enredadas cómo usar cada módulo del sistema para saber exactamente cuánta plata ganas, evitar pérdidas y vender con tu propia tienda por WhatsApp.
+        </p>
+      </div>
+
+      <!-- 3 Key Pillars -->
+      <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 40px;">
+        <div style="background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); border-radius: 14px; padding: 16px;">
+          <div style="font-size: 24px; margin-bottom: 8px;">📊</div>
+          <div class="font-display" style="font-weight: 800; font-size: 14px; color: #FFFFFF; margin-bottom: 4px;">Cero Papeles</div>
+          <div style="font-size: 11.5px; color: #94A3B8; line-height: 1.45;">Olvídate de anotar en cuadernos. Todo queda guardado al instante en tu computador y celular.</div>
+        </div>
+
+        <div style="background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); border-radius: 14px; padding: 16px;">
+          <div style="font-size: 24px; margin-bottom: 8px;">💰</div>
+          <div class="font-display" style="font-weight: 800; font-size: 14px; color: #FFFFFF; margin-bottom: 4px;">Costos Reales</div>
+          <div style="font-size: 11.5px; color: #94A3B8; line-height: 1.45;">Si el kilo de carne sube, el sistema recalcula tu ganancia por paquete automáticamente.</div>
+        </div>
+
+        <div style="background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); border-radius: 14px; padding: 16px;">
+          <div style="font-size: 24px; margin-bottom: 8px;">📱</div>
+          <div class="font-display" style="font-weight: 800; font-size: 14px; color: #FFFFFF; margin-bottom: 4px;">Tienda WhatsApp</div>
+          <div style="font-size: 11.5px; color: #94A3B8; line-height: 1.45;">Tus clientes eligen los productos desde su celular y te llega el pedido sumado y listo.</div>
+        </div>
+      </div>
+
+      <!-- Quick Summary Box -->
+      <div style="background: linear-gradient(135deg, rgba(37,99,255,0.18), rgba(16,185,129,0.12)); border: 1.5px solid rgba(96,165,250,0.35); border-radius: 16px; padding: 18px; margin-top: 30px;">
+        <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px;">
+          <span style="font-size: 18px;">✨</span>
+          <span class="font-display" style="font-weight: 800; font-size: 13.5px; color: #93C5FD;">¿Por qué este sistema transforma tu negocio?</span>
+        </div>
+        <p style="font-size: 11.5px; color: #E2E8F0; line-height: 1.55;">
+          Muchas fábricas pequeñas trabajan mucho pero al final del mes no saben dónde quedó la plata. <strong>PrimeCore</strong> responde en 3 segundos las preguntas más importantes: <em>¿Cuánto gané hoy? ¿Cuánto me deben? ¿Cuánta carne debo comprar para la otra semana?</em>
+        </p>
+      </div>
+    </div>
+
+    <!-- Cover Footer -->
+    <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid rgba(255,255,255,0.12); padding-top: 14px; font-size: 11px; color: #94A3B8;">
+      <div>PrimeCore Software · Plataforma Cárnica</div>
+      <div>Página 1 de 4</div>
+    </div>
+  </div>
+
+
+  <!-- ==================== PÁGINA 2: OPERACIÓN DIARIA (INICIO, CAJA, INVENTARIO) ==================== -->
+  <div class="page">
+    <div>
+      <div class="page-header">
+        <div class="header-logo">
+          <span style="font-size: 16px;">🥩</span>
+          <span class="font-display" style="font-weight: 800; font-size: 14px;">PrimeCore</span>
+          <span style="color: #94A3B8;">|</span>
+          <span style="font-size: 12px; font-weight: 600; color: #64748B;">Operación Diaria y Control de Costos</span>
+        </div>
+        <div class="header-badge">Módulos 1, 2 y 3</div>
+      </div>
+
+      <!-- Intro text -->
+      <div style="margin-bottom: 16px;">
+        <h2 class="font-display" style="font-size: 20px; font-weight: 800; color: #0F172A;">Tu Día a Día: Control Rápido en 3 Pasos</h2>
+        <p style="font-size: 11.5px; color: #64748B;">Aquí manejas lo que pasa a cada minuto en la fábrica: cobros, ventas rápidas y control de la carne.</p>
+      </div>
+
+      <!-- Grid of Modules -->
+      <div style="display: flex; flex-direction: column; gap: 14px;">
+        
+        <!-- MÓDULO 1: INICIO -->
+        <div class="module-item" style="border-left: 4px solid #2563EB;">
+          <div class="module-header">
+            <div class="module-icon" style="background: #EFF6FF; color: #2563EB;">🏠</div>
+            <div>
+              <div class="module-title">1. Módulo Inicio (Tu Centro de Mando)</div>
+              <div class="module-subtitle">El termómetro de tu negocio en una sola pantalla</div>
+            </div>
+            <span class="badge badge-blue" style="margin-left: auto;">Filtro: Hoy / 7 Días / Mes</span>
+          </div>
+          <p style="font-size: 11px; color: #475569; margin-bottom: 6px;">
+            Es lo primero que ves al abrir el sistema. Te muestra en tarjetas grandes y limpias:
+          </p>
+          <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 8px 0;">
+            <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 8px; text-align: center;">
+              <div style="font-size: 9px; font-weight: 700; color: #64748B; text-transform: uppercase;">Ganancia Neta</div>
+              <div class="font-display" style="font-size: 13px; font-weight: 800; color: #059669; margin-top: 2px;">Plata Libre</div>
+            </div>
+            <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 8px; text-align: center;">
+              <div style="font-size: 9px; font-weight: 700; color: #64748B; text-transform: uppercase;">Ventas</div>
+              <div class="font-display" style="font-size: 13px; font-weight: 800; color: #2563EB; margin-top: 2px;">Total Cobrado</div>
+            </div>
+            <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 8px; text-align: center;">
+              <div style="font-size: 9px; font-weight: 700; color: #64748B; text-transform: uppercase;">Gastos</div>
+              <div class="font-display" style="font-size: 13px; font-weight: 800; color: #DC2626; margin-top: 2px;">Insumos y Pagos</div>
+            </div>
+            <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 8px; text-align: center;">
+              <div style="font-size: 9px; font-weight: 700; color: #64748B; text-transform: uppercase;">Alertas</div>
+              <div class="font-display" style="font-size: 13px; font-weight: 800; color: #D97706; margin-top: 2px;">Stock Bajo</div>
+            </div>
+          </div>
+          <div class="pro-tip">
+            <strong>¿Para qué sirve?</strong> Para que antes de empezar el día sepas exactamente cuánto dinero tienes y qué insumos se te van a acabar hoy.
+          </div>
+        </div>
+
+        <!-- MÓDULO 2: CAJA DIARIA -->
+        <div class="module-item" style="border-left: 4px solid #059669;">
+          <div class="module-header">
+            <div class="module-icon" style="background: #ECFDF5; color: #059669;">💵</div>
+            <div>
+              <div class="module-title">2. Módulo de Caja (Entradas y Salidas de Dinero)</div>
+              <div class="module-subtitle">Cada peso que entra o sale queda registrado sin equivocaciones</div>
+            </div>
+            <span class="badge badge-green" style="margin-left: auto;">Efectivo · Nequi · Banco</span>
+          </div>
+          <ul class="feature-list">
+            <li>
+              <span class="feature-bullet">•</span>
+              <span><strong>Botón Venta Rápida:</strong> Llegó un cliente al mostrador, pidió 5 paquetes, seleccionas el producto y listo. <em>El sistema descuenta los 5 paquetes de bodega y suma la plata a la caja al mismo tiempo.</em></span>
+            </li>
+            <li>
+              <span class="feature-bullet">•</span>
+              <span><strong>Registrar Gastos:</strong> Pagaste recibo de luz, arriendo, gasolina del repartidor o la carne. Eliges la categoría, el valor y el medio de pago.</span>
+            </li>
+            <li>
+              <span class="feature-bullet">•</span>
+              <span><strong>Saldo en tiempo real:</strong> En cualquier momento del día ves cuánto dinero físico debe haber en el cajón y cuánto en Nequi/Banco.</span>
+            </li>
+          </ul>
+        </div>
+
+        <!-- MÓDULO 3: INVENTARIO Y COSTOS DE PRODUCCIÓN -->
+        <div class="module-item" style="border-left: 4px solid #EA580C;">
+          <div class="module-header">
+            <div class="module-icon" style="background: #FFF7ED; color: #EA580C;">📦</div>
+            <div>
+              <div class="module-title">3. Módulo de Inventario & Costeo Automático</div>
+              <div class="module-subtitle">El corazón del negocio: saber cuánto te cuesta producir cada paquete</div>
+            </div>
+            <span class="badge badge-orange" style="margin-left: auto;">Protege tu Ganancia</span>
+          </div>
+          <ul class="feature-list">
+            <li>
+              <span class="feature-bullet">•</span>
+              <span><strong>Pestaña "Productos de Venta":</strong> Administras tus carnes (Clásica, Angus, Pollo, Smash). Ajustas stock con botones <code>+</code> y <code>−</code>, defines precios y activas <strong>Ofertas</strong> que se verán en la tienda virtual.</span>
+            </li>
+            <li>
+              <span class="feature-bullet">•</span>
+              <span><strong>Pestaña "Insumos y Materia Prima":</strong> Llevas el control de la carne en canal/molida, condimentos y bolsas de empaque. Cuando compres carne, anotas cuántos kilos llegaron y a qué precio.</span>
+            </li>
+            <li>
+              <span class="feature-bullet">•</span>
+              <span><strong>Fórmula Automática por Receta:</strong> Si el kilo de carne de res sube de $18.500 a $19.500, el sistema <strong>recalcula al instante</strong> cuánto te cuesta fabricar cada paquete y te muestra si tu margen de ganancia bajó.</span>
+            </li>
+          </ul>
+          <div class="pro-tip">
+            <strong>Regla de oro:</strong> Nunca más fijarás precios a ciegas. Sabrás con centavos exactos si estás ganando el 25%, 35% o si debes ajustar el precio.
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Page Footer -->
+    <div class="page-footer">
+      <div>PrimeCore Software · Manual de Usuario</div>
+      <div>Página 2 de 4</div>
+    </div>
+  </div>
+
+
+  <!-- ==================== PÁGINA 3: PEDIDOS, CLIENTES Y TIENDA ONLINE ==================== -->
+  <div class="page">
+    <div>
+      <div class="page-header">
+        <div class="header-logo">
+          <span style="font-size: 16px;">🥩</span>
+          <span class="font-display" style="font-weight: 800; font-size: 14px;">PrimeCore</span>
+          <span style="color: #94A3B8;">|</span>
+          <span style="font-size: 12px; font-weight: 600; color: #64748B;">Ventas, Clientes y Catálogo Virtual</span>
+        </div>
+        <div class="header-badge">Módulos 4, 5 y 8</div>
+      </div>
+
+      <!-- Intro text -->
+      <div style="margin-bottom: 16px;">
+        <h2 class="font-display" style="font-size: 20px; font-weight: 800; color: #0F172A;">Vender Más y Atender Mejor a tus Restaurantes</h2>
+        <p style="font-size: 11.5px; color: #64748B;">Cómo conectar tus pedidos con la Tienda Online y fidelizar a tus clientes estrella.</p>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 14px;">
+
+        <!-- MÓDULO 8: TIENDA ONLINE POR WHATSAPP -->
+        <div class="card" style="background: linear-gradient(135deg, #F0FDF4 0%, #FFFFFF 100%); border: 2px solid #86EFAC;">
+          <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px;">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <div style="width: 36px; height: 36px; background: #16A34A; color: white; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 18px;">
+                🛒
+              </div>
+              <div>
+                <div class="font-display" style="font-weight: 800; font-size: 14px; color: #14532D;">
+                  Tu Tienda Online Virtual (Enlace WhatsApp)
+                </div>
+                <div style="font-size: 11px; color: #166534;">Tu catálogo digital que trabaja por ti las 24 horas</div>
+              </div>
+            </div>
+            <span class="badge" style="background: #16A34A; color: white;">Sin comisiones</span>
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1.2fr 1fr; gap: 12px; margin-top: 6px;">
+            <div>
+              <p style="font-size: 11px; color: #334155; line-height: 1.45; margin-bottom: 6px;">
+                Le compartes a cualquier persona o restaurante el enlace de tu tienda (por ejemplo por tu estado o chat). <strong>El cliente entra desde su celular:</strong>
+              </p>
+              <ul class="feature-list">
+                <li><span class="feature-bullet">1.</span> <span>Ve tus productos con fotos apetitosas, descripciones y precios.</span></li>
+                <li><span class="feature-bullet">2.</span> <span>Agrega paquetes a su carrito y el sistema hace la suma total.</span></li>
+                <li><span class="feature-bullet">3.</span> <span><strong>Elige modalidad:</strong> ¿Es a Domicilio con dirección o Recoge en fábrica?</span></li>
+                <li><span class="feature-bullet">4.</span> <span>Toca <strong>"Comprar por WhatsApp"</strong> y te llega el pedido redactado con lujo de detalles.</span></li>
+              </ul>
+            </div>
+
+            <!-- WhatsApp Message Preview Box -->
+            <div style="background: #0B1120; border-radius: 10px; padding: 10px; color: #E2E8F0; font-size: 9.5px; font-family: monospace; line-height: 1.4;">
+              <div style="color: #4ADE80; font-weight: bold; margin-bottom: 4px;">💬 Mensaje que recibes:</div>
+              Hola *Fábrica de Carnes Yuri* 👋<br>
+              Quiero confirmar mi pedido *#PED-1048*:<br>
+              👤 Cliente: Restaurante El Mesón<br>
+              📦 • 40x Clásica 150g ($43.500 c/u)<br>
+              🛵 Modalidad: Domicilio (Zona Norte)<br>
+              💰 *TOTAL A PAGAR: $1.740.000*<br>
+              <span style="color: #94A3B8;">✅ ¡Guardado en tu sistema!</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- MÓDULO 4: PEDIDOS EN TIEMPO REAL -->
+        <div class="module-item" style="border-left: 4px solid #6366F1;">
+          <div class="module-header">
+            <div class="module-icon" style="background: #EEF2FF; color: #6366F1;">📋</div>
+            <div>
+              <div class="module-title">4. Módulo de Pedidos (Control de Envíos y Entregas)</div>
+              <div class="module-subtitle">Despacha a tiempo y sin confusiones entre cocina y repartidor</div>
+            </div>
+            <span class="badge badge-blue" style="margin-left: auto;">Sincronizado</span>
+          </div>
+          <p style="font-size: 11px; color: #475569; margin-bottom: 8px;">
+            Cada vez que alguien hace un pedido desde la tienda o lo anotas tú a mano, aparece automáticamente aquí:
+          </p>
+          <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; text-align: center; margin-bottom: 8px;">
+            <div style="background: #FFFBEB; border: 1px solid #FDE68A; padding: 6px; border-radius: 8px;">
+              <div style="font-size: 10px; font-weight: 800; color: #B45309;">1. Pendiente</div>
+              <div style="font-size: 9.5px; color: #78350F;">Acaba de llegar</div>
+            </div>
+            <div style="background: #EFF6FF; border: 1px solid #BFDBFE; padding: 6px; border-radius: 8px;">
+              <div style="font-size: 10px; font-weight: 800; color: #1D4ED8;">2. En Cocina</div>
+              <div style="font-size: 9.5px; color: #1E40AF;">Armando paquetes</div>
+            </div>
+            <div style="background: #F5F3FF; border: 1px solid #DDD6FE; padding: 6px; border-radius: 8px;">
+              <div style="font-size: 10px; font-weight: 800; color: #6D28D9;">3. En Camino</div>
+              <div style="font-size: 9.5px; color: #5B21B6;">Repartidor en ruta</div>
+            </div>
+            <div style="background: #ECFDF5; border: 1px solid #A7F3D0; padding: 6px; border-radius: 8px;">
+              <div style="font-size: 10px; font-weight: 800; color: #047857;">4. Entregado</div>
+              <div style="font-size: 9.5px; color: #065F46;">Cliente satisfecho</div>
+            </div>
+          </div>
+          <p style="font-size: 10.5px; color: #64748B;">
+            <strong>Botón "Cobrar":</strong> Con un solo clic marcas el pedido como pagado y el dinero entra directamente a tu reporte de Caja.
+          </p>
+        </div>
+
+        <!-- MÓDULO 5: CLIENTES ESTRELLA -->
+        <div class="module-item" style="border-left: 4px solid #F59E0B;">
+          <div class="module-header">
+            <div class="module-icon" style="background: #FFFBEB; color: #F59E0B;">⭐</div>
+            <div>
+              <div class="module-title">5. Clientes Estrella (Tus Restaurantes Favoritos)</div>
+              <div class="module-subtitle">Saber quién te compra más y asegurar sus pedidos semanales</div>
+            </div>
+            <span class="badge badge-amber" style="margin-left: auto;">Fidelización</span>
+          </div>
+          <ul class="feature-list">
+            <li>
+              <span class="feature-bullet">•</span>
+              <span><strong>Meta Semanal por Cliente:</strong> Registras cuántos paquetes consume cada restaurante (ej: <em>"Restaurante El Mesón — 80 paquetes semanales"</em>).</span>
+            </li>
+            <li>
+              <span class="feature-bullet">•</span>
+              <span><strong>Historial y Producto Favorito:</strong> Sabes de memoria si prefieren Carne Clásica o Angus Gourmet, y cuántos millones te han comprado en el mes.</span>
+            </li>
+            <li>
+              <span class="feature-bullet">•</span>
+              <span><strong>Botón WhatsApp directo:</strong> Con un toque le envías un mensaje amistoso los lunes o jueves para recordarles hacer el pedido antes del fin de semana.</span>
+            </li>
+          </ul>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Page Footer -->
+    <div class="page-footer">
+      <div>PrimeCore Software · Manual de Usuario</div>
+      <div>Página 3 de 4</div>
+    </div>
+  </div>
+
+
+  <!-- ==================== PÁGINA 4: FINANZAS, CRÉDITOS Y RUTINA DIARIA ==================== -->
+  <div class="page">
+    <div>
+      <div class="page-header">
+        <div class="header-logo">
+          <span style="font-size: 16px;">🥩</span>
+          <span class="font-display" style="font-weight: 800; font-size: 14px;">PrimeCore</span>
+          <span style="color: #94A3B8;">|</span>
+          <span style="font-size: 12px; font-weight: 600; color: #64748B;">Finanzas Claras, Créditos y Rutina Diaria</span>
+        </div>
+        <div class="header-badge">Módulos 6, 7 y Rutina</div>
+      </div>
+
+      <!-- Intro text -->
+      <div style="margin-bottom: 14px;">
+        <h2 class="font-display" style="font-size: 20px; font-weight: 800; color: #0F172A;">Solvencia Financiera: Deudas y Futuro</h2>
+        <p style="font-size: 11.5px; color: #64748B;">Aprende a salir de deudas rápido y a anticiparte a las ventas del próximo mes.</p>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 12px;">
+
+        <!-- MÓDULO 6: GANANCIAS Y CRÉDITOS -->
+        <div class="module-item" style="border-left: 4px solid #0EA5E9;">
+          <div class="module-header">
+            <div class="module-icon" style="background: #F0F9FF; color: #0EA5E9;">📈</div>
+            <div>
+              <div class="module-title">6. Módulo Finanzas & Acelerador de Créditos</div>
+              <div class="module-subtitle">La contabilidad de tu empresa explicada de forma sencilla</div>
+            </div>
+            <span class="badge badge-blue" style="margin-left: auto;">Punto de Equilibrio</span>
+          </div>
+          
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px;">
+            <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 10px;">
+              <div class="font-display" style="font-size: 12px; font-weight: 800; color: #0F172A; margin-bottom: 4px;">
+                ¿Cuánto gano realmente? (P&G Fácil)
+              </div>
+              <p style="font-size: 10.5px; color: #475569; line-height: 1.4;">
+                El sistema toma tus <strong>Ventas</strong>, le resta el <strong>Costo de la carne</strong>, los <strong>Gastos de planta</strong> y las <strong>Cuotas pagadas</strong>. El resultado es tu <em>Utilidad Real Limpia</em>.
+              </p>
+            </div>
+
+            <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 10px;">
+              <div class="font-display" style="font-size: 12px; font-weight: 800; color: #0F172A; margin-bottom: 4px;">
+                Simulador para Salir de Deudas
+              </div>
+              <p style="font-size: 10.5px; color: #475569; line-height: 1.4;">
+                Registras tus créditos de maquinaria o bancos. Mueves una barra para ver cómo abonando un extra mensual a capital te <strong>ahorras 8 o 12 meses de deuda</strong> y millones en intereses.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- MÓDULO 7: PRONÓSTICO INTELIGENTE -->
+        <div class="module-item" style="border-left: 4px solid #8B5CF6;">
+          <div class="module-header">
+            <div class="module-icon" style="background: #F5F3FF; color: #8B5CF6;">🔮</div>
+            <div>
+              <div class="module-title">7. Módulo de Pronóstico (Saber el Futuro con IA)</div>
+              <div class="module-subtitle">Anticípate a la demanda y compra materia prima sin desperdiciar</div>
+            </div>
+            <span class="badge" style="background: #F5F3FF; color: #6D28D9; border: 1px solid #DDD6FE; margin-left: auto;">Predictivo</span>
+          </div>
+          <p style="font-size: 11px; color: #475569; line-height: 1.45;">
+            Desde el primer día el sistema aprende de tus ventas y pedidos. Al entrar te responde:
+          </p>
+          <ul class="feature-list" style="margin-top: 4px;">
+            <li><span class="feature-bullet">•</span> <span><strong>¿Cuánto vas a vender el próximo mes?:</strong> Te proyecta ingresos y cantidad de paquetes.</span></li>
+            <li><span class="feature-bullet">•</span> <span><strong>¿Cuánta materia prima debes comprar?:</strong> Cruza las recetas y te dice: <em>"Necesitas comprar 120 kg de res y 200 bolsas para el próximo mes"</em>. Así nunca te quedas sin stock ni compras de más.</span></li>
+          </ul>
+        </div>
+
+        <!-- RUTINA DIARIA: 3 PASOS PARA EL CLIENTE -->
+        <div style="background: #0B1120; border-radius: 14px; padding: 14px 16px; color: #FFFFFF;">
+          <div class="font-display" style="font-weight: 800; font-size: 13.5px; color: #60A5FA; margin-bottom: 8px;">
+            ⚡ Tu Rutina Diaria Recomendada (Solo 5 minutos al día)
+          </div>
+          <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;">
+            <div style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1); border-radius: 10px; padding: 10px;">
+              <div style="font-size: 11px; font-weight: 800; color: #93C5FD;">1. En la Mañana</div>
+              <div style="font-size: 10px; color: #CBD5E1; margin-top: 3px; line-height: 1.35;">
+                Abres <strong>Inicio</strong> y <strong>Pedidos</strong>. Revisas qué carnes tienes listas y qué despachos salen hoy.
+              </div>
+            </div>
+            <div style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1); border-radius: 10px; padding: 10px;">
+              <div style="font-size: 11px; font-weight: 800; color: #93C5FD;">2. Durante el Día</div>
+              <div style="font-size: 10px; color: #CBD5E1; margin-top: 3px; line-height: 1.35;">
+                Anotas cada venta en <strong>Caja</strong> (con 1 toque) y registras si compraste carne o bolsas en <strong>Inventario</strong>.
+              </div>
+            </div>
+            <div style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1); border-radius: 10px; padding: 10px;">
+              <div style="font-size: 11px; font-weight: 800; color: #93C5FD;">3. Al Cerrar</div>
+              <div style="font-size: 10px; color: #CBD5E1; margin-top: 3px; line-height: 1.35;">
+                Miras en <strong>Caja</strong> tu saldo final. Sabes cuánto dinero quedó en el bolsillo sin contar papelitos.
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Page Footer -->
+    <div class="page-footer">
+      <div>PrimeCore Software · Fábrica de Carnes Yuri · Soporte Activo</div>
+      <div>Página 4 de 4</div>
+    </div>
+  </div>
+
+</body>
+</html>
