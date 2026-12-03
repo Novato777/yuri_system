@@ -160,8 +160,16 @@
   }
 }
 
+/* Sin "forwards": al terminar no deja ningún transform puesto. Si lo dejara, los elementos fijos
+   de adentro (modales, hojas) quedarían pegados a la página en vez de a la pantalla. */
 .animate-fade-in {
-  animation: fadeSlideUp 0.25s ease-out forwards;
+  animation: fadeSlideUp 0.25s ease-out;
+}
+
+/* Alto máximo de las hojas y modales; vh para celulares que aún no entienden dvh */
+.sheet-height {
+  max-height: 92vh;
+  max-height: 92dvh;
 }
 
 @media (prefers-reduced-motion: reduce) {

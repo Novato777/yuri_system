@@ -475,7 +475,7 @@ export const StorefrontPage: React.FC = () => {
                 <button type="button" onClick={() => setCartOpen(false)} className="btn btn-primary">Ver productos</button>
               </div>
             ) : (
-              <form onSubmit={handleSubmit} className="scroll-area flex-1 space-y-4 p-3 pb-safe">
+              <form onSubmit={handleSubmit} className="scroll-area min-h-0 flex-1 space-y-4 p-3 pb-safe">
                 <ul className="space-y-2.5">
                   {items.map(({ product, quantity, unitPrice, lineTotal }) => (
                     <li key={product.id} className="card space-y-2.5 p-3">

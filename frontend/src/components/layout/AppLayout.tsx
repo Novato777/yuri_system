@@ -418,7 +418,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ activeModule, onNavigate, 
       {menuOpen && (
         <div className="fixed inset-0 z-50 flex items-end lg:hidden" role="dialog" aria-modal="true" aria-label="Menú">
           <div className="fixed inset-0 bg-coal-900/70" onClick={() => setMenuOpen(false)} />
-          <div className="relative z-10 mx-auto flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[2rem] bg-cream animate-sheet">
+          <div className="sheet-height relative z-10 mx-auto flex w-full max-w-lg flex-col overflow-hidden rounded-t-[2rem] bg-cream animate-sheet">
             <div className="ember flex items-center justify-between gap-3 px-5 py-4">
               <button
                 type="button"
@@ -445,7 +445,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ activeModule, onNavigate, 
               </button>
             </div>
 
-            <div className="scroll-area space-y-3 p-4 pb-safe">
+            <div className="scroll-area min-h-0 flex-1 space-y-3 p-4 pb-safe">
               <div className="grid grid-cols-3 gap-2.5">
                 {navItems.map((item) => {
                   const Icon = item.icon;

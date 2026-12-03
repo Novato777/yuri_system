@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 interface ModalProps {
@@ -45,11 +46,12 @@ export const Modal: React.FC<ModalProps> = ({
 
   if (!open) return null;
 
-  return (
+  // Se dibuja directo en <body>: así ninguna animación o transformación de la página lo deja atrapado o descolocado
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
       <div className="fixed inset-0 bg-coal-900/70 backdrop-blur-xs" onClick={onClose} />
       <div
-        className={`relative z-10 flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[2rem] bg-white shadow-2xl animate-sheet sm:animate-fade-in sm:rounded-3xl ${widthClasses[maxWidth]}`}
+        className={`relative z-10 sheet-height flex w-full flex-col overflow-hidden rounded-t-[2rem] bg-white shadow-2xl animate-sheet sm:animate-fade-in sm:rounded-3xl ${widthClasses[maxWidth]}`}
       >
         {/* Grab handle (mobile bottom sheet) */}
         <div className="mx-auto mt-3 h-1.5 w-12 shrink-0 rounded-full bg-stone-300 sm:hidden" />
@@ -67,9 +69,10 @@ export const Modal: React.FC<ModalProps> = ({
             <X className="h-6 w-6" />
           </button>
         </div>
-        <div className="scroll-area px-5 py-4 pb-safe sm:px-6 sm:py-5">{children}</div>
+        <div className="scroll-area min-h-0 flex-1 px-5 py-4 pb-safe sm:px-6 sm:py-5">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 
